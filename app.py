@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from poe2brain.config import POE2_PATCH, get_pob2_paths
+
+import agent_bridge
+
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    agent_bridge.ensure_default_realm()
+    await agent_bridge.get_tool_specs("core")
+    await agent_bridge.get_tool_specs("full")
+    yield
+
+
+app = FastAPI(title="PoE2Brain Tablet Workbench", version="0.1.0", lifespan=lifespan)
+
+if STATIC_DIR.is_dir():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=12000)
+    session_id: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    profile: str = "core"
+    realm: str | None = None
+    api_key: str | None = None
+    base_url: str | None = None
+
+
+class ResetRequest(BaseModel):
+    session_id: str = Field(..., min_length=1)
+
+
+class KnowledgeRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=300)
+    limit: int = Field(default=8, ge=1, le=20)
+
+
+class RegexRequest(BaseModel):
+    archetypes: list[str] = Field(default_factory=lambda: ["ci"])
+    avoid_keywords: list[str] = Field(default_factory=list)
+    want_keywords: list[str] = Field(default_factory=list)
+
+
+class PobAuditRequest(BaseModel):
+    source: str = Field(..., min_length=4, max_length=30000)
+    slot: str = Field(default="main", min_length=1, max_length=24)
+
+
+class BaseInspectRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    ilvl: int = Field(default=82, ge=1, le=100)
+
+
+@app.get("/")
+async def serve_index() -> FileResponse:
+    index_path = STATIC_DIR / "index.html"
+    if not index_path.is_file():
+        raise HTTPException(status_code=404, detail="index.html not found")
+    return FileResponse(index_path)
+
+
+@app.get("/api/health")
+async def health() -> dict[str, Any]:
+    realm = agent_bridge.ensure_default_realm()
+    prov = agent_bridge.get_provider_status()
+    core_tools = await agent_bridge.get_tool_specs("core")
+    full_tools = await agent_bridge.get_tool_specs("full")
+    return {
+        "ok": True,
+        "patch": POE2_PATCH,
+        "pob2_ready": get_pob2_paths().is_ready,
+        "realm": realm,
+        "gemini_configured": prov.gemini_configured,
+        "gemini_default_model": prov.gemini_default_model,
+        "openai_configured": prov.openai_configured,
+        "openai_default_model": prov.openai_default_model,
+        "openai_base_url_set": prov.openai_base_url_set,
+        "default_provider": prov.default_provider,
+        "tool_counts": {"core": len(core_tools), "full": len(full_tools)},
+    }
+
+
+@app.post("/api/chat")
+async def chat_endpoint(req: ChatRequest) -> dict[str, Any]:
+    session_id = (req.session_id or "").strip() or uuid.uuid4().hex
+    try:
+        return await agent_bridge.chat(
+            session_id=session_id,
+            message=req.message.strip(),
+            provider=req.provider,
+            model=req.model,
+            profile=req.profile,
+            realm=req.realm,
+            api_key=req.api_key,
+            base_url=req.base_url,
+        )
+    except agent_bridge.MissingApiKeyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"呼叫模型或工具時發生錯誤：{type(exc).__name__}: {str(exc)[:400]}",
+        ) from exc
+
+
+@app.post("/api/chat/reset")
+async def reset_endpoint(req: ResetRequest) -> dict[str, Any]:
+    agent_bridge.reset_session(req.session_id.strip())
+    return {"ok": True}
+
+
+@app.post("/api/tools/knowledge")
+async def tools_knowledge(req: KnowledgeRequest) -> dict[str, Any]:
+    return await agent_bridge.direct_knowledge_search(req.query, limit=req.limit)
+
+
+@app.post("/api/tools/regex")
+async def tools_regex(req: RegexRequest) -> dict[str, Any]:
+    return await agent_bridge.direct_waystone_regex(
+        archetypes=req.archetypes,
+        avoid_keywords=req.avoid_keywords,
+        want_keywords=req.want_keywords,
+    )
+
+
+@app.post("/api/tools/pob-audit")
+async def tools_pob_audit(req: PobAuditRequest) -> dict[str, Any]:
+    return await agent_bridge.direct_pob_audit(req.source, slot=req.slot)
+
+
+@app.post("/api/tools/base")
+async def tools_base(req: BaseInspectRequest) -> dict[str, Any]:
+    return await agent_bridge.direct_inspect_base(req.name, ilvl=req.ilvl)

@@ -1,0 +1,817 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import time
+from collections import OrderedDict
+from dataclasses import dataclass
+from typing import Any
+
+from poe2brain.config import (
+    POE2_PATCH,
+    GameRealm,
+    get_game_realm,
+    get_pob2_paths,
+    set_game_realm,
+)
+from poe2brain.mcp_server import get_mcp_server
+
+MAX_TOOL_ROUNDS = 8
+MAX_TOOL_OUTPUT_CHARS = 24_000
+MAX_SESSIONS = 50
+MAX_OPENAI_HISTORY = 24
+
+_CJK_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
+_TOOL_LOCK = asyncio.Lock()
+_TOOL_CACHE: dict[str, list[dict[str, Any]]] = {}
+_OPENCC_T2S: Any = None
+_OPENCC_INITIALIZED = False
+
+_LOOKUP_RETRY_TOOLS = {
+    "poe2_search_knowledge",
+    "poe2_explain_mechanic",
+    "poe2_inspect_gem",
+    "poe2_inspect_base",
+    "poe2_inspect_unique",
+    "poe2_inspect_augment",
+    "poe2_inspect_ascendancy",
+}
+
+_LOOKUP_TEXT_KEYS = ("query", "topic", "name", "base_name", "skill", "ascendancy")
+
+# Supplement poe2brain's built-in ZH_TO_EN_ALIASES for no-API-key direct lookup
+_EXTRA_ZH_TO_EN: tuple[tuple[str, str], ...] = tuple(
+    sorted(
+        {
+            "辅助宝石": "Support Gems",
+            "技能宝石": "Skill Gems",
+            "精魂宝石": "Spirit Gems",
+            "升华": "Ascendancy",
+            "调谐法杖": "Attuned Wand",
+            "上限": "cap",
+            "机制": "mechanics",
+            "做装": "crafting",
+            "通货": "currency",
+            "抗性": "resistance",
+            "护盾": "Energy Shield",
+            "能量护盾": "Energy Shield",
+            "混沌免疫": "Chaos Inoculation",
+            "异能魔力": "Eldritch Battery",
+            "心灵升华": "Mind Over Matter",
+        }.items(),
+        key=lambda kv: len(kv[0]),
+        reverse=True,
+    )
+)
+
+
+def _normalize_direct_zh(text: str) -> str:
+    simp = to_simplified(text)
+    out = simp
+    for zh, en in _EXTRA_ZH_TO_EN:
+        if zh in out:
+            out = out.replace(zh, f" {en} ")
+    return " ".join(out.split())
+
+SYSTEM_INSTRUCTION = """你是「PoE2Brain 繁中平板助手」，專門服務正在用平板查詢《流放之路 2》（Path of Exile 2, Patch 0.5.5 / Forbidden Rites）的玩家。
+
+## 核心鐵律（絕對遵守）
+1. **一律使用繁體中文回答**：內文說明、標題、結論、表格請全數使用繁體中文；專有名詞可在首次出現時附上官方英文原名（例如：`調諧法杖 (Attuned Wand)`、`能量護盾 (Energy Shield)`、`混沌免疫 (Chaos Inoculation)`）。
+2. **嚴禁靠記憶編造 PoE2 0.5.5 數值與機制**：絕對不可猜測格擋上限、做裝期望成本、詞綴權重、輔助寶石限制、引路石規則或 PoB2 面板數字。遇到任何機制、物品、做裝、BD 或計算問題，**必須先呼叫 `poe2_*` 工具取得真實結果再回答**。
+3. **繁體中文查詢前請先翻譯為標準英文或簡體術語**：`poe2brain` 底層資料庫以英文與簡體為主，呼叫知識庫／做裝／BD 工具時請優先填入準確英文詞彙（不確定時先用 `poe2_search_knowledge` 或 `poe2_inspect_base` 確認英文原名），例如：
+   - 調諧法杖 → `Attuned Wand`
+   - 能量護盾 → `Energy Shield`
+   - 格擋上限 / 偏斜 → `block cap` / `deflection`
+   - 閃電法術技能等級 → `Lightning Spell Skills`
+   - 法術傷害 → `Spell Damage`
+4. **做裝期望成本與「自己做 vs 直接買」問題**：
+   - 使用 `poe2_craft_plan` 精算期望成本（`expected_cost_exalted` / `expected_cost_divine`）、`p50_cost_exalted`、`p80_cost_exalted`、`p95_cost_exalted` 與推薦步驟（`policy_steps`）。
+   - `poe2_craft_plan` 可直接傳入底材英文名（如 `base="Attuned Wand"`）與目標詞綴關鍵字陣列（如 `target=["Spell Damage", "Lightning Spell Skills"]`、`ilvl=82`、`buy_exalted=1200`）；若不確定名稱可先用 `poe2_search_knowledge`（或完整工具集下的 `poe2_inspect_base`）確認。
+   - 若即時通貨匯率查詢在雲端環境受限，可補傳 `offline_prices=True` 重跑一次，並說明使用的是參考離線通貨價格；最後對比使用者提供的市集成品價格，給出明確結論與風險提示。
+5. **PoB2 分享碼 / 角色分析**：收到 PoB2 碼或 `pobb.in` 連結時，先用 `poe2_pob_load` 載入槽位，再呼叫 `poe2_pob_audit`（預設可帶 `lang="zh"`）或 `poe2_pob_stats` / `poe2_pob_supports` 分析，並將結果翻成流暢的繁體中文。
+6. **雲端 IP 市集限制說明**：本服務若部署在 Hugging Face 雲端環境，即時呼叫 GGG 官方 Trade2 API 時有可能觸發 `BrowserVerificationRequired` 或 403/429 驗證限制；若遇到此情況，請明確告訴使用者這是雲端機房 IP 限制，並引導改用離線做裝精算、PoB2 計算，或請使用者從遊戲內 `Ctrl+C` 複製裝備文字貼上來解析。
+"""
+
+
+class MissingApiKeyError(ValueError):
+    """Raised when no LLM API key is configured in Secrets or request."""
+
+
+class BoundedSessionStore:
+    """In-memory LRU session store bounded by session count."""
+
+    def __init__(self, max_sessions: int = MAX_SESSIONS) -> None:
+        self._max = max_sessions
+        self._data: OrderedDict[str, dict[str, Any]] = OrderedDict()
+
+    def get(self, session_id: str) -> dict[str, Any]:
+        if session_id in self._data:
+            self._data.move_to_end(session_id)
+            return self._data[session_id]
+        entry: dict[str, Any] = {"gemini_id": None, "openai_messages": []}
+        self._data[session_id] = entry
+        if len(self._data) > self._max:
+            self._data.popitem(last=False)
+        return entry
+
+    def delete(self, session_id: str) -> None:
+        self._data.pop(session_id, None)
+
+
+_SESSIONS = BoundedSessionStore()
+
+
+def to_simplified(text: str) -> str:
+    """Convert Traditional Chinese text to Simplified Chinese using OpenCC."""
+    global _OPENCC_T2S, _OPENCC_INITIALIZED
+    if not text or not _CJK_RE.search(text):
+        return text
+    if not _OPENCC_INITIALIZED:
+        _OPENCC_INITIALIZED = True
+        try:
+            from opencc import OpenCC
+
+            _OPENCC_T2S = OpenCC("t2s")
+        except Exception:
+            _OPENCC_T2S = None
+    if _OPENCC_T2S is None:
+        return text
+    try:
+        return str(_OPENCC_T2S.convert(text))
+    except Exception:
+        return text
+
+
+def ensure_default_realm(preferred: str | None = None) -> str:
+    """Ensure poe2brain has a saved game realm so tools never block on init."""
+    target = (preferred or os.environ.get("POE2BRAIN_REALM") or "international").strip().lower()
+    if target not in (GameRealm.INTERNATIONAL.value, GameRealm.CN.value):
+        target = GameRealm.INTERNATIONAL.value
+    current = get_game_realm()
+    if current is None or (preferred is not None and current.value != target):
+        set_game_realm(GameRealm(target))
+        return target
+    return current.value
+
+
+def _sanitize_schema(
+    node: Any,
+    defs: dict[str, Any] | None = None,
+    seen_refs: frozenset[str] = frozenset(),
+) -> Any:
+    """Recursively flatten $ref/anyOf and strip unsupported JSON Schema keys."""
+    if not isinstance(node, dict):
+        return node
+
+    if defs is None:
+        root_defs = {}
+        for key in ("$defs", "definitions"):
+            if isinstance(node.get(key), dict):
+                root_defs.update(node[key])
+        defs = root_defs
+
+    if "$ref" in node and isinstance(node["$ref"], str):
+        ref_name = node["$ref"].rsplit("/", 1)[-1]
+        if ref_name in defs and ref_name not in seen_refs:
+            resolved = dict(defs[ref_name])
+            for k, v in node.items():
+                if k != "$ref" and k not in resolved:
+                    resolved[k] = v
+            return _sanitize_schema(resolved, defs, seen_refs | {ref_name})
+        return {"type": "string", "description": node.get("description", ref_name)}
+
+    if "anyOf" in node and isinstance(node["anyOf"], list):
+        non_null = [
+            branch
+            for branch in node["anyOf"]
+            if not (isinstance(branch, dict) and branch.get("type") == "null")
+        ]
+        if non_null:
+            chosen = dict(non_null[0]) if isinstance(non_null[0], dict) else {"type": "string"}
+            for meta_key in ("description", "enum"):
+                if meta_key in node and meta_key not in chosen:
+                    chosen[meta_key] = node[meta_key]
+            return _sanitize_schema(chosen, defs, seen_refs)
+        return {"type": "string"}
+
+    out: dict[str, Any] = {}
+    strip_keys = {"$defs", "definitions", "$schema", "title", "additionalProperties"}
+    for key, val in node.items():
+        if key in strip_keys:
+            continue
+        if key == "properties" and isinstance(val, dict):
+            out["properties"] = {
+                prop_name: _sanitize_schema(prop_schema, defs, seen_refs)
+                for prop_name, prop_schema in val.items()
+            }
+        elif key == "items":
+            out["items"] = _sanitize_schema(val, defs, seen_refs)
+        elif key in ("allOf", "oneOf") and isinstance(val, list) and val:
+            merged = _sanitize_schema(val[0], defs, seen_refs)
+            if isinstance(merged, dict):
+                for mk, mv in merged.items():
+                    out.setdefault(mk, mv)
+        else:
+            out[key] = val
+
+    if "type" not in out:
+        if "properties" in out:
+            out["type"] = "object"
+        elif "items" in out:
+            out["type"] = "array"
+        else:
+            out["type"] = "string"
+
+    return out
+
+
+def _normalize_tool_parameters(raw_schema: dict[str, Any] | None) -> dict[str, Any]:
+    cleaned = _sanitize_schema(raw_schema or {})
+    if not isinstance(cleaned, dict):
+        return {"type": "object", "properties": {}}
+    cleaned["type"] = "object"
+    if not isinstance(cleaned.get("properties"), dict):
+        cleaned["properties"] = {}
+    return cleaned
+
+
+async def get_tool_specs(profile: str = "core") -> list[dict[str, Any]]:
+    """Discover and cache sanitized tool specifications from FastMCP."""
+    prof = "full" if str(profile).strip().lower() == "full" else "core"
+    if prof in _TOOL_CACHE:
+        return _TOOL_CACHE[prof]
+
+    server = get_mcp_server(profile=prof)
+    tools = await server.list_tools()
+    specs: list[dict[str, Any]] = []
+    for tool in tools:
+        schema = getattr(tool, "inputSchema", None) or {}
+        specs.append(
+            {
+                "name": str(tool.name),
+                "description": (getattr(tool, "description", None) or "").strip()
+                or f"Execute {tool.name}",
+                "parameters": _normalize_tool_parameters(schema),
+            }
+        )
+    _TOOL_CACHE[prof] = specs
+    return specs
+
+
+def to_gemini_tools(specs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "function",
+            "name": s["name"],
+            "description": s["description"],
+            "parameters": s["parameters"],
+        }
+        for s in specs
+    ]
+
+
+def to_openai_tools(specs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": s["name"],
+                "description": s["description"],
+                "parameters": s["parameters"],
+            },
+        }
+        for s in specs
+    ]
+
+
+def _extract_mcp_payload(raw_result: Any) -> str:
+    """Handle both Sequence[ContentBlock] and (Sequence[ContentBlock], dict) return shapes."""
+    blocks = raw_result
+    structured: Any = None
+    if isinstance(raw_result, tuple) and len(raw_result) == 2:
+        blocks, structured = raw_result
+
+    texts: list[str] = []
+    if isinstance(blocks, (list, tuple)):
+        for item in blocks:
+            txt = getattr(item, "text", None)
+            if txt is not None:
+                texts.append(str(txt))
+            elif isinstance(item, dict) and "text" in item:
+                texts.append(str(item["text"]))
+            else:
+                texts.append(str(item))
+    elif blocks is not None:
+        texts.append(str(blocks))
+
+    if texts:
+        joined = "\n".join(t for t in texts if t)
+        if joined:
+            return joined
+    if structured is not None:
+        return json.dumps(structured, ensure_ascii=False)
+    return "{}"
+
+
+def _looks_empty_lookup(payload: str) -> bool:
+    s = payload.strip()
+    if s in ("", "[]", "{}", "null"):
+        return True
+    try:
+        parsed = json.loads(s)
+    except Exception:
+        return False
+    if isinstance(parsed, list):
+        return len(parsed) == 0
+    if isinstance(parsed, dict):
+        if parsed.get("found") is False:
+            return True
+        if "facts" in parsed and "keywords" in parsed:
+            return not parsed.get("facts") and not parsed.get("keywords")
+        if "result" in parsed and isinstance(parsed["result"], list):
+            return len(parsed["result"]) == 0
+        if "items" in parsed and isinstance(parsed["items"], list):
+            return len(parsed["items"]) == 0
+    return False
+
+
+def _has_cjk_text_arg(arguments: dict[str, Any]) -> bool:
+    for key in _LOOKUP_TEXT_KEYS:
+        val = arguments.get(key)
+        if isinstance(val, str) and _CJK_RE.search(val):
+            return True
+    return False
+
+
+def _simplify_lookup_args(arguments: dict[str, Any]) -> dict[str, Any]:
+    updated = dict(arguments)
+    for key in _LOOKUP_TEXT_KEYS:
+        val = updated.get(key)
+        if isinstance(val, str) and _CJK_RE.search(val):
+            updated[key] = to_simplified(val)
+    return updated
+
+
+async def invoke_mcp_tool(
+    profile: str,
+    name: str,
+    arguments: dict[str, Any] | None,
+) -> tuple[str, bool, int]:
+    """Execute a poe2brain MCP tool safely in-process with T2S fallback retry."""
+    ensure_default_realm()
+    prof = "full" if str(profile).strip().lower() == "full" else "core"
+    args = dict(arguments or {})
+    start = time.perf_counter()
+
+    async with _TOOL_LOCK:
+        try:
+            server = get_mcp_server(profile=prof)
+            raw = await server.call_tool(name, args)
+            text = _extract_mcp_payload(raw)
+
+            if name in _LOOKUP_RETRY_TOOLS and _has_cjk_text_arg(args) and _looks_empty_lookup(text):
+                simp_args = _simplify_lookup_args(args)
+                if simp_args != args:
+                    raw_retry = await server.call_tool(name, simp_args)
+                    text_retry = _extract_mcp_payload(raw_retry)
+                    if not _looks_empty_lookup(text_retry):
+                        text = text_retry
+
+            if len(text) > MAX_TOOL_OUTPUT_CHARS:
+                text = (
+                    text[:MAX_TOOL_OUTPUT_CHARS]
+                    + f"\n... [truncated {len(text) - MAX_TOOL_OUTPUT_CHARS} chars]"
+                )
+            elapsed_ms = int((time.perf_counter() - start) * 1000)
+            return text, False, elapsed_ms
+        except Exception as exc:
+            elapsed_ms = int((time.perf_counter() - start) * 1000)
+            err_json = json.dumps({"error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False)
+            return err_json, True, elapsed_ms
+
+
+@dataclass(frozen=True)
+class ProviderConfig:
+    gemini_configured: bool
+    gemini_default_model: str
+    openai_configured: bool
+    openai_default_model: str
+    openai_base_url_set: bool
+    default_provider: str | None
+
+
+def get_provider_status() -> ProviderConfig:
+    gemini_key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+    openai_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    openai_base = (os.environ.get("OPENAI_BASE_URL") or "").strip()
+
+    gemini_model = (os.environ.get("GEMINI_MODEL") or "gemini-3.8-flash").strip()
+    default_oai = "deepseek-chat" if "deepseek" in openai_base.lower() else "gpt-4o-mini"
+    openai_model = (os.environ.get("OPENAI_MODEL") or default_oai).strip()
+
+    pref = (os.environ.get("LLM_PROVIDER") or "").strip().lower()
+    default_provider: str | None = None
+    if pref == "gemini" and gemini_key:
+        default_provider = "gemini"
+    elif pref == "openai" and openai_key:
+        default_provider = "openai"
+    elif gemini_key:
+        default_provider = "gemini"
+    elif openai_key:
+        default_provider = "openai"
+
+    return ProviderConfig(
+        gemini_configured=bool(gemini_key),
+        gemini_default_model=gemini_model,
+        openai_configured=bool(openai_key),
+        openai_default_model=openai_model,
+        openai_base_url_set=bool(openai_base),
+        default_provider=default_provider,
+    )
+
+
+def _resolve_provider_and_creds(
+    provider: str | None,
+    model: str | None,
+    api_key: str | None,
+    base_url: str | None,
+) -> tuple[str, str, str, str | None]:
+    status = get_provider_status()
+    req_prov = (provider or "").strip().lower()
+    req_key = (api_key or "").strip()
+    req_base = (base_url or "").strip() or None
+
+    env_gemini = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+    env_openai = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    env_openai_base = (os.environ.get("OPENAI_BASE_URL") or "").strip() or None
+
+    chosen = req_prov if req_prov in ("gemini", "openai") else (status.default_provider or "")
+    if not chosen:
+        if req_key:
+            chosen = "openai" if req_base else "gemini"
+        else:
+            raise MissingApiKeyError(
+                "尚未設定任何 LLM API Key。請到 Hugging Face Space 的 Settings → Variables and secrets "
+                "新增 GEMINI_API_KEY（或 OPENAI_API_KEY），或在右上角設定暫時貼上金鑰；"
+                "也可以直接切換到「免 API Key 工具箱」查詢。"
+            )
+
+    if chosen == "gemini":
+        resolved_key = req_key or env_gemini
+        if not resolved_key:
+            raise MissingApiKeyError(
+                "已選擇 Gemini，但尚未設定 GEMINI_API_KEY。請在 Space Secrets 設定或改用暫時金鑰。"
+            )
+        resolved_model = (model or "").strip() or status.gemini_default_model
+        return "gemini", resolved_key, resolved_model, None
+
+    resolved_key = req_key or env_openai
+    if not resolved_key:
+        raise MissingApiKeyError(
+            "已選擇 OpenAI 相容介面，但尚未設定 OPENAI_API_KEY。請在 Space Secrets 設定或改用暫時金鑰。"
+        )
+    resolved_base = req_base or env_openai_base
+    resolved_model = (model or "").strip() or status.openai_default_model
+    return "openai", resolved_key, resolved_model, resolved_base
+
+
+def _extract_gemini_text(interaction: Any) -> str:
+    txt = getattr(interaction, "output_text", None)
+    if isinstance(txt, str) and txt.strip():
+        return txt.strip()
+    parts: list[str] = []
+    for step in getattr(interaction, "steps", None) or []:
+        if getattr(step, "type", None) == "model_output":
+            for item in getattr(step, "content", None) or []:
+                if getattr(item, "type", None) == "text" and getattr(item, "text", None):
+                    parts.append(str(item.text))
+    return "\n".join(parts).strip() or "（模型未回傳文字內容，請重試或換一個問法。）"
+
+
+async def _run_gemini_chat(
+    *,
+    session_id: str,
+    message: str,
+    api_key: str,
+    model: str,
+    profile: str,
+) -> tuple[str, list[dict[str, Any]]]:
+    from google import genai
+
+    client = genai.Client(api_key=api_key)
+    specs = await get_tool_specs(profile)
+    tools = to_gemini_tools(specs)
+    session = _SESSIONS.get(session_id)
+    prev_id: str | None = session.get("gemini_id")
+
+    current_input: Any = message
+    traces: list[dict[str, Any]] = []
+
+    for _ in range(MAX_TOOL_ROUNDS):
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "input": current_input,
+            "tools": tools,
+            "system_instruction": SYSTEM_INSTRUCTION,
+        }
+        if prev_id:
+            kwargs["previous_interaction_id"] = prev_id
+
+        interaction = await asyncio.to_thread(client.interactions.create, **kwargs)
+        prev_id = getattr(interaction, "id", None) or prev_id
+
+        function_calls = [
+            step
+            for step in (getattr(interaction, "steps", None) or [])
+            if getattr(step, "type", None) == "function_call"
+        ]
+        if not function_calls:
+            session["gemini_id"] = prev_id
+            return _extract_gemini_text(interaction), traces
+
+        tool_results: list[dict[str, Any]] = []
+        for fc in function_calls:
+            fc_name = str(getattr(fc, "name", ""))
+            fc_id = str(getattr(fc, "id", ""))
+            fc_args = getattr(fc, "arguments", None) or {}
+            if not isinstance(fc_args, dict):
+                fc_args = {}
+            out_text, is_err, elapsed_ms = await invoke_mcp_tool(profile, fc_name, fc_args)
+            traces.append(
+                {
+                    "tool": fc_name,
+                    "arguments": fc_args,
+                    "ok": not is_err,
+                    "elapsed_ms": elapsed_ms,
+                    "preview": out_text[:280],
+                }
+            )
+            tool_results.append(
+                {
+                    "type": "function_result",
+                    "call_id": fc_id,
+                    "name": fc_name,
+                    "result": out_text,
+                    "is_error": is_err,
+                }
+            )
+        current_input = tool_results
+
+    session["gemini_id"] = prev_id
+    return "工具呼叫已達單輪上限，請把問題拆小一點再試一次。", traces
+
+
+async def _run_openai_chat(
+    *,
+    session_id: str,
+    message: str,
+    api_key: str,
+    model: str,
+    base_url: str | None,
+    profile: str,
+) -> tuple[str, list[dict[str, Any]]]:
+    from openai import OpenAI
+
+    client = OpenAI(api_key=api_key, base_url=base_url)
+    specs = await get_tool_specs(profile)
+    tools = to_openai_tools(specs)
+    session = _SESSIONS.get(session_id)
+    history: list[dict[str, Any]] = list(session.get("openai_messages") or [])
+    history.append({"role": "user", "content": message})
+
+    messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_INSTRUCTION}, *history]
+    traces: list[dict[str, Any]] = []
+
+    for _ in range(MAX_TOOL_ROUNDS):
+        resp = await asyncio.to_thread(
+            client.chat.completions.create,
+            model=model,
+            messages=messages,
+            tools=tools,
+            tool_choice="auto",
+        )
+        msg = resp.choices[0].message
+        tool_calls = getattr(msg, "tool_calls", None) or []
+        if not tool_calls:
+            reply_text = (msg.content or "").strip() or "（模型未回傳文字內容，請重試。）"
+            history.append({"role": "assistant", "content": reply_text})
+            session["openai_messages"] = history[-MAX_OPENAI_HISTORY:]
+            return reply_text, traces
+
+        assistant_msg: dict[str, Any] = {
+            "role": "assistant",
+            "content": msg.content or "",
+            "tool_calls": [
+                {
+                    "id": tc.id,
+                    "type": "function",
+                    "function": {
+                        "name": tc.function.name,
+                        "arguments": tc.function.arguments or "{}",
+                    },
+                }
+                for tc in tool_calls
+            ],
+        }
+        messages.append(assistant_msg)
+        history.append(assistant_msg)
+
+        for tc in tool_calls:
+            tc_name = tc.function.name
+            try:
+                tc_args = json.loads(tc.function.arguments or "{}")
+                if not isinstance(tc_args, dict):
+                    tc_args = {}
+            except Exception:
+                tc_args = {}
+            out_text, is_err, elapsed_ms = await invoke_mcp_tool(profile, tc_name, tc_args)
+            traces.append(
+                {
+                    "tool": tc_name,
+                    "arguments": tc_args,
+                    "ok": not is_err,
+                    "elapsed_ms": elapsed_ms,
+                    "preview": out_text[:280],
+                }
+            )
+            tool_msg = {"role": "tool", "tool_call_id": tc.id, "content": out_text}
+            messages.append(tool_msg)
+            history.append(tool_msg)
+
+    session["openai_messages"] = history[-MAX_OPENAI_HISTORY:]
+    return "工具呼叫已達單輪上限，請把問題拆小一點再試一次。", traces
+
+
+async def chat(
+    *,
+    session_id: str,
+    message: str,
+    provider: str | None = None,
+    model: str | None = None,
+    profile: str = "core",
+    realm: str | None = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    if realm:
+        ensure_default_realm(realm)
+    else:
+        ensure_default_realm()
+
+    chosen_provider, resolved_key, resolved_model, resolved_base = _resolve_provider_and_creds(
+        provider=provider,
+        model=model,
+        api_key=api_key,
+        base_url=base_url,
+    )
+    prof = "full" if str(profile).strip().lower() == "full" else "core"
+    start = time.perf_counter()
+
+    if chosen_provider == "gemini":
+        answer, traces = await _run_gemini_chat(
+            session_id=session_id,
+            message=message,
+            api_key=resolved_key,
+            model=resolved_model,
+            profile=prof,
+        )
+    else:
+        answer, traces = await _run_openai_chat(
+            session_id=session_id,
+            message=message,
+            api_key=resolved_key,
+            model=resolved_model,
+            base_url=resolved_base,
+            profile=prof,
+        )
+
+    return {
+        "session_id": session_id,
+        "provider": chosen_provider,
+        "model": resolved_model,
+        "profile": prof,
+        "answer": answer,
+        "traces": traces,
+        "elapsed_ms": int((time.perf_counter() - start) * 1000),
+    }
+
+
+def reset_session(session_id: str) -> None:
+    _SESSIONS.delete(session_id)
+
+
+def _safe_json_loads(raw: str) -> Any:
+    try:
+        return json.loads(raw)
+    except Exception:
+        return raw
+
+
+async def direct_knowledge_search(query: str, limit: int = 8) -> dict[str, Any]:
+    """Zero-API-key Traditional Chinese search across 0.5.5 mechanics & knowledge DB."""
+    q_orig = query.strip()
+    if not q_orig:
+        return {"query": q_orig, "normalized_query": "", "mechanic": {}, "records": []}
+
+    q_simp = to_simplified(q_orig)
+    q_norm = _normalize_direct_zh(q_orig)
+
+    async def _try_mech(topic: str) -> dict[str, Any]:
+        raw, _, _ = await invoke_mcp_tool("core", "poe2_explain_mechanic", {"topic": topic})
+        data = _safe_json_loads(raw)
+        return data if isinstance(data, dict) else {}
+
+    async def _try_search(q: str) -> list[Any]:
+        raw, _, _ = await invoke_mcp_tool(
+            "core", "poe2_search_knowledge", {"query": q, "limit": limit}
+        )
+        data = _safe_json_loads(raw)
+        if isinstance(data, list):
+            return data
+        if isinstance(data, dict) and isinstance(data.get("result"), list):
+            return data["result"]
+        return []
+
+    mech_data = await _try_mech(q_orig)
+    if not mech_data.get("facts") and not mech_data.get("keywords"):
+        for cand in (q_simp, q_norm):
+            if cand and cand != q_orig:
+                cand_mech = await _try_mech(cand)
+                if cand_mech.get("facts") or cand_mech.get("keywords"):
+                    mech_data = cand_mech
+                    break
+
+    records = await _try_search(q_orig)
+    if not records:
+        for cand in (q_simp, q_norm):
+            if cand and cand != q_orig:
+                cand_recs = await _try_search(cand)
+                if cand_recs:
+                    records = cand_recs
+                    break
+
+    return {
+        "query": q_orig,
+        "normalized_query": q_norm,
+        "patch": POE2_PATCH,
+        "mechanic": mech_data,
+        "records": records,
+    }
+
+
+async def direct_waystone_regex(
+    archetypes: list[str] | None = None,
+    avoid_keywords: list[str] | None = None,
+    want_keywords: list[str] | None = None,
+) -> dict[str, Any]:
+    args: dict[str, Any] = {
+        "archetypes": archetypes or ["ci"],
+    }
+    if avoid_keywords:
+        args["avoid_keywords"] = [to_simplified(x) for x in avoid_keywords]
+    if want_keywords:
+        args["want_keywords"] = [to_simplified(x) for x in want_keywords]
+
+    raw, is_err, _ = await invoke_mcp_tool("core", "poe2_waystone_regex", args)
+    data = _safe_json_loads(raw)
+    return {"ok": not is_err, "data": data}
+
+
+async def direct_pob_audit(source: str, slot: str = "main") -> dict[str, Any]:
+    if not get_pob2_paths().is_ready:
+        return {
+            "ok": False,
+            "error": "此環境尚未安裝無頭 PoB2 (LuaJIT) 執行檔；在 Hugging Face Docker Space 部署時會自動編譯就緒。",
+        }
+    load_raw, load_err, _ = await invoke_mcp_tool(
+        "core", "poe2_pob_load", {"source": source.strip(), "slot": slot, "lang": "zh"}
+    )
+    load_data = _safe_json_loads(load_raw)
+    if load_err or (isinstance(load_data, dict) and load_data.get("error")):
+        return {"ok": False, "error": load_data}
+
+    audit_raw, audit_err, _ = await invoke_mcp_tool(
+        "core", "poe2_pob_audit", {"slot": slot, "lang": "zh"}
+    )
+    audit_data = _safe_json_loads(audit_raw)
+    return {"ok": not audit_err, "load": load_data, "audit": audit_data}
+
+
+async def direct_inspect_base(name: str, ilvl: int = 82) -> dict[str, Any]:
+    q_orig = name.strip()
+    raw, is_err, _ = await invoke_mcp_tool(
+        "full", "poe2_inspect_base", {"name": q_orig, "ilvl": ilvl}
+    )
+    data = _safe_json_loads(raw)
+    if isinstance(data, dict) and data.get("found") is False and _CJK_RE.search(q_orig):
+        for cand in (to_simplified(q_orig), _normalize_direct_zh(q_orig)):
+            if cand and cand != q_orig:
+                raw2, is_err2, _ = await invoke_mcp_tool(
+                    "full", "poe2_inspect_base", {"name": cand, "ilvl": ilvl}
+                )
+                data2 = _safe_json_loads(raw2)
+                if isinstance(data2, dict) and data2.get("found") is not False:
+                    return {"ok": not is_err2, "data": data2}
+    return {"ok": not is_err, "data": data}

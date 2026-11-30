@@ -1,0 +1,889 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>PoE2Brain 0.5.5 平板工作台</title>
+  <style>
+    :root {
+      --bg: #0d0f14;
+      --surface: #161a23;
+      --surface-2: #1e2431;
+      --border: #2b3242;
+      --text: #eceff4;
+      --muted: #9aa5b8;
+      --gold: #d4a24c;
+      --gold-dim: rgba(212, 162, 76, 0.16);
+      --green: #34d399;
+      --red: #f87171;
+      --blue: #60a5fa;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      -webkit-text-size-adjust: 100%;
+    }
+    body {
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+    button, input, select, textarea {
+      font-family: inherit;
+      font-size: 16px;
+      color: var(--text);
+    }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(13, 15, 20, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 16px;
+    }
+    .topbar-row {
+      max-width: 980px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 18px;
+      color: var(--gold);
+    }
+    .badges {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .pill.ok { color: var(--green); border-color: rgba(52, 211, 153, 0.35); }
+    .pill.warn { color: var(--gold); border-color: rgba(212, 162, 76, 0.35); }
+    .btn {
+      min-height: 44px;
+      padding: 10px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      cursor: pointer;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn.primary {
+      background: var(--gold);
+      color: #14110b;
+      border-color: var(--gold);
+    }
+    .btn.ghost {
+      background: transparent;
+    }
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .settings-drawer {
+      max-width: 980px;
+      margin: 12px auto 0;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      display: none;
+    }
+    .settings-drawer.open { display: block; }
+    .settings-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+    }
+    .field label {
+      display: block;
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .field input, .field select, .field textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      min-height: 44px;
+    }
+    .hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 8px;
+      line-height: 1.5;
+    }
+    .tabs {
+      max-width: 980px;
+      width: 100%;
+      margin: 12px auto 0;
+      padding: 0 16px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .tab-btn {
+      min-height: 46px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--gold-dim);
+      border-color: var(--gold);
+      color: var(--gold);
+    }
+    main {
+      max-width: 980px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 14px 16px 24px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    .tab-panel { display: none; flex: 1; flex-direction: column; }
+    .tab-panel.active { display: flex; }
+
+    /* Chat */
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .chip {
+      min-height: 40px;
+      padding: 8px 12px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 14px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .chip:hover { border-color: var(--gold); }
+    .chat-list {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    .msg {
+      padding: 14px 16px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      line-height: 1.65;
+      overflow-wrap: anywhere;
+    }
+    .msg.user {
+      background: #1b2230;
+      border-color: #2f3b52;
+      align-self: flex-end;
+      max-width: 90%;
+    }
+    .msg.assistant {
+      border-left: 3px solid var(--gold);
+    }
+    .msg.error {
+      border-color: rgba(248, 113, 113, 0.5);
+      background: rgba(248, 113, 113, 0.08);
+      color: #fecaca;
+    }
+    .msg-meta {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    details.traces {
+      margin-top: 10px;
+      border-top: 1px solid var(--border);
+      padding-top: 8px;
+      font-size: 13px;
+    }
+    details.traces summary {
+      cursor: pointer;
+      color: var(--gold);
+      font-weight: 600;
+      min-height: 32px;
+      display: flex;
+      align-items: center;
+    }
+    .trace-item {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .composer {
+      position: sticky;
+      bottom: 0;
+      background: rgba(13, 15, 20, 0.96);
+      backdrop-filter: blur(8px);
+      padding: 10px 0 calc(8px + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--border);
+    }
+    .composer-box {
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+    }
+    .composer textarea {
+      flex: 1;
+      min-height: 52px;
+      max-height: 180px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      resize: vertical;
+    }
+    .composer-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    /* Direct Toolbox */
+    .tool-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card h3 {
+      margin: 0;
+      font-size: 17px;
+      color: var(--gold);
+    }
+    .row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .row > input, .row > select {
+      flex: 1;
+      min-width: 140px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      min-height: 44px;
+    }
+    .chk-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 8px;
+    }
+    .chk {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      min-height: 42px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .chk input { width: 18px; height: 18px; }
+    .result-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 14px;
+      line-height: 1.6;
+      max-height: 360px;
+      overflow: auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .fact-card {
+      padding: 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      margin-bottom: 8px;
+    }
+    .trap { color: var(--red); font-size: 13px; margin-top: 4px; }
+
+    /* Markdown rendering */
+    .md h1, .md h2, .md h3, .md h4 { color: var(--gold); margin: 10px 0 6px; }
+    .md p { margin: 6px 0; }
+    .md ul, .md ol { margin: 6px 0; padding-left: 20px; }
+    .md code {
+      background: #0b0d12;
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.92em;
+    }
+    .md pre {
+      position: relative;
+      background: #0b0d12;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      overflow-x: auto;
+    }
+    .md pre code { border: none; padding: 0; background: none; }
+    .copy-mini {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      min-height: 30px;
+      padding: 4px 10px;
+      font-size: 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .md table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0;
+      display: block;
+      overflow-x: auto;
+    }
+    .md th, .md td {
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      text-align: left;
+      font-size: 14px;
+    }
+    .md th { background: var(--surface-2); color: var(--gold); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-row">
+      <div class="brand">🧠 PoE2Brain 0.5.5 平板工作台</div>
+      <div class="badges">
+        <span id="badge-patch" class="pill">Patch 0.5.5</span>
+        <span id="badge-pob" class="pill">PoB2 檢查中…</span>
+        <span id="badge-llm" class="pill">模型檢查中…</span>
+        <button id="btn-settings" class="btn" type="button">⚙️ 設定</button>
+      </div>
+    </div>
+    <div id="settings-drawer" class="settings-drawer">
+      <div class="settings-grid">
+        <div class="field">
+          <label for="cfg-provider">AI 模型供應商</label>
+          <select id="cfg-provider">
+            <option value="">自動偵測（依 Space Secrets）</option>
+            <option value="gemini">Gemini (Interactions API)</option>
+            <option value="openai">OpenAI 相容 (GPT / DeepSeek)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cfg-model">模型名稱（留空用預設）</label>
+          <input id="cfg-model" type="text" placeholder="gemini-3.8-flash" />
+        </div>
+        <div class="field">
+          <label for="cfg-profile">工具組範圍</label>
+          <select id="cfg-profile">
+            <option value="core">精簡 21 核心工具（推薦・較快）</option>
+            <option value="full">完整 48 工具（全部能力）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cfg-realm">遊戲伺服器</label>
+          <select id="cfg-realm">
+            <option value="international">國際服 (International)</option>
+            <option value="cn">國服 (Tencent CN)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cfg-apikey">暫時 API Key（選填・僅存於本機分頁）</label>
+          <input id="cfg-apikey" type="password" placeholder="建議改設於 HF Space Secrets" />
+        </div>
+        <div class="field">
+          <label for="cfg-baseurl">OpenAI Base URL（選填）</label>
+          <input id="cfg-baseurl" type="text" placeholder="例如 https://api.deepseek.com/v1" />
+        </div>
+      </div>
+      <div class="hint">
+        建議將 <code>GEMINI_API_KEY</code> 或 <code>OPENAI_API_KEY</code> 設在 Hugging Face Space 的
+        <strong>Settings → Variables and secrets</strong>，平板開網頁即可免填金鑰直接使用。暫時填寫的 Key 只會保存在此瀏覽器分頁的 <code>sessionStorage</code>。
+      </div>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="chat" type="button">💬 AI 繁中問答</button>
+    <button class="tab-btn" data-tab="tools" type="button">🧰 免 API Key 工具箱</button>
+  </nav>
+
+  <main>
+    <section id="panel-chat" class="tab-panel active">
+      <div class="chips">
+        <button class="chip" type="button" data-prompt="我想拿 82 級「調諧法杖（Attuned Wand）」做 T1 法傷 + 閃電法術技能等級，市集成品賣 1200 崇高，幫我算 PoE2 0.5.5 精確期望成本和 p80 臉黑成本，告訴我該自己做還是直接買。">🪄 82 級調諧法杖做裝期望 / p80</button>
+        <button class="chip" type="button" data-prompt="PoE2 0.5.5 的能量護盾、被動格擋上限、偏斜減傷機制跟流放 1 有什麼不同？">🛡️ 能量護盾・格擋上限・偏斜</button>
+        <button class="chip" type="button" data-prompt="幫我找 0.5.5 冷門、不用時空衣、去水傷害高且移速快的 Top 3 黑馬 BD">🐎 0.5.5 冷門高移速黑馬 BD</button>
+        <button class="chip" type="button" data-prompt="幫我產生 CI 能量護盾專用的 50 字以內異界引路石防翻車正則，並列出對應詞綴復活次數。">🗺️ CI 50 字引路石正則</button>
+      </div>
+
+      <div id="chat-list" class="chat-list">
+        <div class="msg assistant">
+          <div class="msg-meta"><span>PoE2Brain 0.5.5 助手</span><span>繁體中文已啟用</span></div>
+          <div class="md">
+            歡迎使用平板工作台！支援<strong>繁體中文提問</strong>、<strong>82 級做裝期望值 / p80 精算</strong>、<strong>0.5.5 真值規則查詢</strong>與<strong>無頭 PoB2 去水審計</strong>。<br/>
+            點上方範例問題即可開始，或切換到「🧰 免 API Key 工具箱」直接免金鑰查詢。
+          </div>
+        </div>
+      </div>
+
+      <div class="composer">
+        <div class="composer-box">
+          <textarea id="chat-input" placeholder="輸入繁體中文問題，例如：82 級調諧法杖做 T1 法傷 + 閃電法術技能等級期望成本…"></textarea>
+          <div class="composer-actions">
+            <button id="btn-send" class="btn primary" type="button">送出</button>
+            <button id="btn-reset" class="btn ghost" type="button">新對話</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-tools" class="tab-panel">
+      <div class="tool-grid">
+        <div class="card">
+          <h3>🔍 繁中查 0.5.5 機制與知識（免 Key）</h3>
+          <div class="row">
+            <input id="kw-input" type="text" placeholder="輸入繁中或英文：能量護盾、格擋上限、輔助寶石、昇華…" />
+            <button id="btn-kw" class="btn primary" type="button">查詢</button>
+          </div>
+          <div class="chips" style="margin-bottom:0">
+            <button class="chip kw-chip" type="button" data-kw="能量護盾">能量護盾</button>
+            <button class="chip kw-chip" type="button" data-kw="格擋上限">格擋上限</button>
+            <button class="chip kw-chip" type="button" data-kw="輔助寶石">輔助寶石</button>
+            <button class="chip kw-chip" type="button" data-kw="偏斜">偏斜</button>
+          </div>
+          <div id="kw-out" class="result-box">尚未查詢。</div>
+        </div>
+
+        <div class="card">
+          <h3>🗺️ 50 字引路石正則產生器（免 Key）</h3>
+          <div class="chk-grid">
+            <label class="chk"><input type="checkbox" class="arch-chk" value="ci" checked /> CI / 能量護盾</label>
+            <label class="chk"><input type="checkbox" class="arch-chk" value="archmage" /> 大法師 / MoM</label>
+            <label class="chk"><input type="checkbox" class="arch-chk" value="leech" /> 偷取恢復</label>
+            <label class="chk"><input type="checkbox" class="arch-chk" value="crit" /> 暴擊流派</label>
+          </div>
+          <div class="row">
+            <button id="btn-regex" class="btn primary" type="button">產生正則</button>
+            <button id="btn-copy-regex" class="btn" type="button">複製防翻車正則</button>
+          </div>
+          <div id="regex-out" class="result-box">選擇流派條件後點擊「產生正則」。</div>
+        </div>
+
+        <div class="card">
+          <h3>🪄 底材與 T1 詞綴查詢（免 Key）</h3>
+          <div class="row">
+            <input id="base-name" type="text" value="Attuned Wand" placeholder="底材名稱，例如 Attuned Wand" />
+            <input id="base-ilvl" type="number" value="82" min="1" max="100" style="max-width:95px" />
+            <button id="btn-base" class="btn primary" type="button">查底材</button>
+          </div>
+          <div id="base-out" class="result-box">可查任意底材的基底屬性與各詞綴群組最高權重。</div>
+        </div>
+
+        <div class="card">
+          <h3>🛡️ 無頭 PoB2 去水審計（免 Key）</h3>
+          <div class="field">
+            <textarea id="pob-source" rows="3" placeholder="貼上 PoB2 分享碼或 pobb.in 網址…"></textarea>
+          </div>
+          <button id="btn-pob" class="btn primary" type="button">執行去水審計</button>
+          <div id="pob-out" class="result-box">需在 Docker Space 環境編譯好 PoB2 (LuaJIT) 才可使用。</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const sessionKey = "poe2brain_session_id";
+    let sessionId = sessionStorage.getItem(sessionKey) || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
+    sessionStorage.setItem(sessionKey, sessionId);
+
+    const $ = (id) => document.getElementById(id);
+    let lastRegex = "";
+
+    function esc(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function inlineMd(text) {
+      return esc(text)
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    }
+
+    function renderMarkdown(md) {
+      const codeBlocks = [];
+      const placeholderText = String(md || "").replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, _lang, code) => {
+        const idx = codeBlocks.length;
+        codeBlocks.push(code.trimEnd());
+        return `\u0000CODE${idx}\u0000`;
+      });
+
+      const lines = placeholderText.split(/\r?\n/);
+      let html = "";
+      let inList = false;
+      let inTable = false;
+
+      const closeBlocks = () => {
+        if (inList) { html += "</ul>"; inList = false; }
+        if (inTable) { html += "</tbody></table>"; inTable = false; }
+      };
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const codeMatch = line.match(/^\u0000CODE(\d+)\u0000$/);
+        if (codeMatch) {
+          closeBlocks();
+          const code = codeBlocks[Number(codeMatch[1])];
+          html += `<pre><button class="copy-mini" type="button" onclick="copyText(this)">複製</button><code>${esc(code)}</code></pre>`;
+          continue;
+        }
+        if (/^\s*\|.*\|\s*$/.test(line)) {
+          if (inList) { html += "</ul>"; inList = false; }
+          const cells = line.trim().slice(1, -1).split("|").map((c) => c.trim());
+          if (cells.every((c) => /^:?-{2,}:?$/.test(c))) continue;
+          if (!inTable) {
+            inTable = true;
+            html += "<table><thead><tr>" + cells.map((c) => `<th>${inlineMd(c)}</th>`).join("") + "</tr></thead><tbody>";
+          } else {
+            html += "<tr>" + cells.map((c) => `<td>${inlineMd(c)}</td>`).join("") + "</tr>";
+          }
+          continue;
+        }
+        if (inTable) { html += "</tbody></table>"; inTable = false; }
+
+        const hMatch = line.match(/^(#{1,4})\s+(.*)$/);
+        if (hMatch) {
+          closeBlocks();
+          const lvl = hMatch[1].length;
+          html += `<h${lvl}>${inlineMd(hMatch[2])}</h${lvl}>`;
+          continue;
+        }
+        const liMatch = line.match(/^\s*[-*]\s+(.*)$/);
+        if (liMatch) {
+          if (!inList) { html += "<ul>"; inList = true; }
+          html += `<li>${inlineMd(liMatch[1])}</li>`;
+          continue;
+        }
+        if (inList) { html += "</ul>"; inList = false; }
+        if (!line.trim()) {
+          html += "";
+        } else {
+          html += `<p>${inlineMd(line)}</p>`;
+        }
+      }
+      closeBlocks();
+      return html;
+    }
+
+    window.copyText = async (btn) => {
+      const code = btn.parentElement.querySelector("code").innerText;
+      try {
+        await navigator.clipboard.writeText(code);
+        btn.textContent = "已複製";
+        setTimeout(() => { btn.textContent = "複製"; }, 1200);
+      } catch (_) {}
+    };
+
+    // Load saved settings from sessionStorage
+    ["cfg-provider", "cfg-model", "cfg-profile", "cfg-realm", "cfg-apikey", "cfg-baseurl"].forEach((id) => {
+      const saved = sessionStorage.getItem("poe2_" + id);
+      if (saved !== null) $(id).value = saved;
+      $(id).addEventListener("change", () => sessionStorage.setItem("poe2_" + id, $(id).value));
+    });
+
+    $("btn-settings").addEventListener("click", () => {
+      $("settings-drawer").classList.toggle("open");
+    });
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        $("panel-" + btn.dataset.tab).classList.add("active");
+      });
+    });
+
+    async function refreshHealth() {
+      try {
+        const res = await fetch("/api/health");
+        const data = await res.json();
+        $("badge-patch").textContent = `Patch ${data.patch}`;
+        const pobEl = $("badge-pob");
+        pobEl.textContent = data.pob2_ready ? "PoB2 LuaJIT 就緒" : "PoB2 未編譯";
+        pobEl.className = "pill " + (data.pob2_ready ? "ok" : "warn");
+
+        const llmEl = $("badge-llm");
+        if (data.default_provider) {
+          const mdl = data.default_provider === "gemini" ? data.gemini_default_model : data.openai_default_model;
+          llmEl.textContent = `LLM: ${data.default_provider} (${mdl})`;
+          llmEl.className = "pill ok";
+        } else {
+          llmEl.textContent = "未設 API Key（可用工具箱）";
+          llmEl.className = "pill warn";
+        }
+        if (!sessionStorage.getItem("poe2_cfg-realm") && data.realm) {
+          $("cfg-realm").value = data.realm;
+        }
+      } catch (e) {
+        $("badge-llm").textContent = "連線失敗";
+      }
+    }
+
+    function appendMessage(role, htmlBody, metaLeft = "", metaRight = "", traces = []) {
+      const div = document.createElement("div");
+      div.className = "msg " + role;
+      let inner = "";
+      if (metaLeft || metaRight) {
+        inner += `<div class="msg-meta"><span>${esc(metaLeft)}</span><span>${esc(metaRight)}</span></div>`;
+      }
+      inner += `<div class="md">${htmlBody}</div>`;
+      if (traces && traces.length) {
+        inner += `<details class="traces"><summary>已呼叫 ${traces.length} 次 poe2brain 真值工具（點擊展開）</summary>`;
+        traces.forEach((t) => {
+          inner += `<div class="trace-item"><strong>${esc(t.tool)}</strong> (${t.elapsed_ms} ms, ${t.ok ? "OK" : "ERR"})<br/>參數：<code>${esc(JSON.stringify(t.arguments))}</code></div>`;
+        });
+        inner += `</details>`;
+      }
+      div.innerHTML = inner;
+      $("chat-list").appendChild(div);
+      div.scrollIntoView({ behavior: "smooth", block: "end" });
+      return div;
+    }
+
+    async function sendChat(customText) {
+      const text = (customText !== undefined ? customText : $("chat-input").value).trim();
+      if (!text) return;
+      if (customText === undefined) $("chat-input").value = "";
+
+      appendMessage("user", `<p>${esc(text)}</p>`, "你", "");
+      const pending = appendMessage("assistant", "<p>正在呼叫 poe2brain 工具精算並整理繁體中文回答…</p>", "PoE2Brain", "處理中");
+      $("btn-send").disabled = true;
+
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            session_id: sessionId,
+            message: text,
+            provider: $("cfg-provider").value || null,
+            model: $("cfg-model").value.trim() || null,
+            profile: $("cfg-profile").value || "core",
+            realm: $("cfg-realm").value || "international",
+            api_key: $("cfg-apikey").value.trim() || null,
+            base_url: $("cfg-baseurl").value.trim() || null,
+          }),
+        });
+        const data = await res.json();
+        pending.remove();
+        if (!res.ok) {
+          appendMessage("error", `<p>${esc(data.detail || "發生未知錯誤")}</p>`, "錯誤", `HTTP ${res.status}`);
+        } else {
+          appendMessage(
+            "assistant",
+            renderMarkdown(data.answer),
+            `${data.provider} · ${data.model}`,
+            `${data.elapsed_ms} ms`,
+            data.traces || []
+          );
+        }
+      } catch (err) {
+        pending.remove();
+        appendMessage("error", `<p>網路請求失敗：${esc(err.message)}</p>`, "連線錯誤", "");
+      } finally {
+        $("btn-send").disabled = false;
+      }
+    }
+
+    $("btn-send").addEventListener("click", () => sendChat());
+    $("chat-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendChat();
+      }
+    });
+    $("btn-reset").addEventListener("click", async () => {
+      await fetch("/api/chat/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId }),
+      }).catch(() => {});
+      sessionId = crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
+      sessionStorage.setItem(sessionKey, sessionId);
+      $("chat-list").innerHTML = "";
+      appendMessage("assistant", "<p>已開啟新對話。</p>", "PoE2Brain", "重設完成");
+    });
+
+    document.querySelectorAll(".chip[data-prompt]").forEach((btn) => {
+      btn.addEventListener("click", () => sendChat(btn.dataset.prompt));
+    });
+
+    // Direct toolbox handlers
+    async function runKnowledgeSearch(q) {
+      const query = (q !== undefined ? q : $("kw-input").value).trim();
+      if (!query) return;
+      $("kw-input").value = query;
+      $("kw-out").textContent = "查詢中…";
+      const res = await fetch("/api/tools/knowledge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, limit: 8 }),
+      });
+      const data = await res.json();
+      const facts = (data.mechanic && data.mechanic.facts) || [];
+      const records = data.records || [];
+      if (!facts.length && !records.length) {
+        $("kw-out").textContent = `查無符合「${query}」的 0.5.5 條目（建議改試英文原名）。`;
+        return;
+      }
+      let html = "";
+      facts.forEach((f) => {
+        html += `<div class="fact-card"><strong>[0.5.5 規則] ${esc(f.title)}</strong><br/>${esc(f.poe2_live_rule)}<div class="trap">⚠️ PoE1/舊版陷阱：${esc(f.poe1_trap)}</div></div>`;
+      });
+      records.slice(0, 6).forEach((r) => {
+        html += `<div class="fact-card"><strong>[${esc(r.kind)}] ${esc(r.title)}</strong><br/>${esc(r.summary)}</div>`;
+      });
+      $("kw-out").innerHTML = html;
+    }
+
+    $("btn-kw").addEventListener("click", () => runKnowledgeSearch());
+    document.querySelectorAll(".kw-chip").forEach((b) => {
+      b.addEventListener("click", () => runKnowledgeSearch(b.dataset.kw));
+    });
+
+    $("btn-regex").addEventListener("click", async () => {
+      const archetypes = Array.from(document.querySelectorAll(".arch-chk:checked")).map((c) => c.value);
+      $("regex-out").textContent = "計算中…";
+      const res = await fetch("/api/tools/regex", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ archetypes: archetypes.length ? archetypes : ["ci"] }),
+      });
+      const data = await res.json();
+      if (!data.ok || !data.data) {
+        $("regex-out").textContent = JSON.stringify(data, null, 2);
+        return;
+      }
+      const d = data.data;
+      const pickRegex = (val) => (val && typeof val === "object" ? (val.regex || "") : (val || ""));
+      const safe = pickRegex(d.safe_runnable_regex);
+      const brick = pickRegex(d.brick_regex);
+      const juicing = pickRegex(d.juicing_regex);
+      const tablet = pickRegex(d.tablet_regex);
+      lastRegex = safe || brick || "";
+      $("regex-out").textContent =
+        `可安全刷圖正則（${safe.length} 字元）：\n${safe}\n\n` +
+        `危險詞綴排除（${brick.length} 字元）：\n${brick}\n\n` +
+        `打寶高收益正則（${juicing.length} 字元）：\n${juicing}` +
+        (tablet ? `\n\n碑牌洗詞正則（${tablet.length} 字元）：\n${tablet}` : "");
+    });
+
+    $("btn-copy-regex").addEventListener("click", async () => {
+      if (!lastRegex) return;
+      try {
+        await navigator.clipboard.writeText(lastRegex);
+        $("btn-copy-regex").textContent = "已複製！";
+        setTimeout(() => { $("btn-copy-regex").textContent = "複製防翻車正則"; }, 1200);
+      } catch (_) {}
+    });
+
+    $("btn-base").addEventListener("click", async () => {
+      $("base-out").textContent = "查詢中…";
+      const res = await fetch("/api/tools/base", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: $("base-name").value.trim(),
+          ilvl: Number($("base-ilvl").value) || 82,
+        }),
+      });
+      const data = await res.json();
+      $("base-out").textContent = JSON.stringify(data.data || data, null, 2);
+    });
+
+    $("btn-pob").addEventListener("click", async () => {
+      const src = $("pob-source").value.trim();
+      if (!src) return;
+      $("pob-out").textContent = "正在以無頭 PoB2 (LuaJIT) 載入並執行去水審計…";
+      const res = await fetch("/api/tools/pob-audit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source: src, slot: "main" }),
+      });
+      const data = await res.json();
+      $("pob-out").textContent = JSON.stringify(data, null, 2);
+    });
+
+    refreshHealth();
+  </script>
+</body>
+</html>
