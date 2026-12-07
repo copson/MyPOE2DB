@@ -377,3 +377,29 @@ def test_chat_auto_preloads_raw_pob_code_without_passing_blob_to_llm(monkeypatch
     assert len(llm_inputs) == 1
     assert expected_compact not in llm_inputs[0]
     assert 'slot="main"' in llm_inputs[0]
+
+
+def test_ninja_zh_tw_profile_url_resolution_and_preload() -> None:
+    import json
+
+    url = "https://poe.ninja/zh-tw/poe2/profile/CL-Liu-CA-1749/forbiddenrites/character/魯萊魯厚"
+    src, _ = agent_bridge._extract_pob_source(f"請幫我分析這個角色 {url}")
+    assert src == url
+
+    fake_code = "eN" + ("X" * 160)
+    calls: list[dict] = []
+
+    async def fake_invoke(profile, name, args):
+        calls.append({"profile": profile, "name": name, "args": args})
+        return json.dumps({"slot": "main", "character": "魯萊魯厚"}), False, 10
+
+    with patch("agent_bridge._sync_fetch_ninja_profile_pob", return_value=fake_code) as m_fetch:
+        with patch("agent_bridge.invoke_mcp_tool", side_effect=fake_invoke):
+            note_msg, traces = asyncio.run(
+                agent_bridge._preload_pob_if_present(f"幫我看 {url}")
+            )
+            m_fetch.assert_called_once_with(url)
+            assert len(calls) == 1
+            assert calls[0]["args"]["source"] == fake_code
+            assert traces[0]["ok"] is True
+            assert 'slot="main"' in note_msg

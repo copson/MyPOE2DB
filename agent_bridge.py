@@ -9,7 +9,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from html import unescape
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 import httpx
 
@@ -581,6 +581,9 @@ async def invoke_mcp_tool(
             err_json = json.dumps({"error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False)
             return err_json, True, int((time.perf_counter() - start) * 1000)
 
+    if name == "poe2_pob_load" and isinstance(args.get("source"), str):
+        args["source"] = await _resolve_pob_source(args["source"])
+
     async with _TOOL_LOCK:
         try:
             server = get_mcp_server(profile=prof)
@@ -947,8 +950,61 @@ _POB_CODE_RE = re.compile(
     r"(?<![A-Za-z0-9_+=/\-])(eN[A-Za-z0-9_+/=\s-]{120,})(?![A-Za-z0-9_+=/\-])"
 )
 _POB_SHARE_URL_RE = re.compile(
-    r"https?://(?:www\.)?(?:poe\.ninja/poe2/(?:pob|profile|builds)/[^\s<>\"']+|pobb\.in/[^\s<>\"']+)"
+    r"https?://(?:www\.)?(?:poe2?\.ninja/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:poe2/)?(?:pob|profile|builds)/[^\s<>\"']+|pobb\.in/[^\s<>\"']+)",
+    re.IGNORECASE,
 )
+_NINJA_PROFILE_CHAR_RE = re.compile(
+    r"^https?://(?:www\.)?poe2?\.ninja/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:poe2/)?profile/([^/?#]+)/([^/?#]+)/character/([^/?#]+)/?$",
+    re.IGNORECASE,
+)
+_NINJA_LOCALE_PREFIX_RE = re.compile(
+    r"^(https?://(?:www\.)?poe2?\.ninja)/[a-z]{2}(?:-[a-z]{2})?/((?:poe2/)?(?:pob|profile|builds)/.+)$",
+    re.IGNORECASE,
+)
+
+
+def _sync_fetch_ninja_profile_pob(url: str) -> str | None:
+    m = _NINJA_PROFILE_CHAR_RE.match(url.strip())
+    if not m:
+        return None
+    account = quote(unquote(m.group(1)), safe="")
+    league = quote(unquote(m.group(2)), safe="")
+    character = quote(unquote(m.group(3)), safe="")
+    raw_url = f"https://poe.ninja/poe2/pob/raw/profile/code/{account}/{league}/{character}"
+
+    try:
+        from curl_cffi import requests as cf_requests
+
+        resp = cf_requests.get(raw_url, impersonate="chrome", timeout=15)
+        if resp.status_code == 200:
+            code = resp.text.strip()
+            if code.startswith("eN") and len(code) >= 80:
+                return code
+    except Exception:
+        pass
+
+    try:
+        with httpx.Client(follow_redirects=True, timeout=15.0) as client:
+            resp2 = client.get(raw_url)
+            if resp2.status_code == 200:
+                code = resp2.text.strip()
+                if code.startswith("eN") and len(code) >= 80:
+                    return code
+    except Exception:
+        pass
+    return None
+
+
+async def _resolve_pob_source(source: str) -> str:
+    s = source.strip()
+    if _NINJA_PROFILE_CHAR_RE.match(s):
+        resolved = await asyncio.to_thread(_sync_fetch_ninja_profile_pob, s)
+        if resolved:
+            return resolved
+    m_loc = _NINJA_LOCALE_PREFIX_RE.match(s)
+    if m_loc:
+        return f"{m_loc.group(1)}/{m_loc.group(2)}"
+    return s
 
 
 def _extract_pob_source(message: str) -> tuple[str | None, str]:
@@ -985,8 +1041,9 @@ async def _preload_pob_if_present(message: str) -> tuple[str, list[dict[str, Any
     if not source:
         return message, []
 
+    resolved_source = await _resolve_pob_source(source)
     out_text, is_err, elapsed_ms = await invoke_mcp_tool(
-        "full", "poe2_pob_load", {"source": source, "slot": "main", "lang": "zh"}
+        "full", "poe2_pob_load", {"source": resolved_source, "slot": "main", "lang": "zh"}
     )
     parsed = _safe_json_loads(out_text)
     ok = (not is_err) and not (isinstance(parsed, dict) and parsed.get("error"))
@@ -1316,8 +1373,9 @@ async def direct_pob_audit(source: str, slot: str = "main") -> dict[str, Any]:
             "ok": False,
             "error": "此環境尚未安裝無頭 PoB2 (LuaJIT) 執行檔；在 Hugging Face Docker Space 部署時會自動編譯就緒。",
         }
+    resolved_src = await _resolve_pob_source(source)
     load_raw, load_err, _ = await invoke_mcp_tool(
-        "core", "poe2_pob_load", {"source": source.strip(), "slot": slot, "lang": "zh"}
+        "core", "poe2_pob_load", {"source": resolved_src, "slot": slot, "lang": "zh"}
     )
     load_data = _safe_json_loads(load_raw)
     if load_err or (isinstance(load_data, dict) and load_data.get("error")):
