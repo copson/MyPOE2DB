@@ -420,6 +420,7 @@
         <span id="badge-patch" class="pill">Patch 0.5.5</span>
         <span id="badge-pob" class="pill">PoB2 檢查中…</span>
         <span id="badge-llm" class="pill">模型檢查中…</span>
+        <span id="badge-update" class="pill" style="display:none;cursor:pointer" title="點擊查看更新指令"></span>
         <button id="btn-settings" class="btn" type="button">⚙️ 設定</button>
       </div>
     </div>
@@ -701,9 +702,36 @@
         if (!sessionStorage.getItem("poe2_cfg-realm") && data.realm) {
           $("cfg-realm").value = data.realm;
         }
+        refreshUpdateStatus();
       } catch (e) {
         $("badge-llm").textContent = "連線失敗";
       }
+    }
+
+    async function refreshUpdateStatus() {
+      const updEl = $("badge-update");
+      try {
+        const res = await fetch("/api/update-status");
+        const u = await res.json();
+        if (!u || !u.version) return;
+        updEl.style.display = "inline-flex";
+        if (u.patch_outdated) {
+          updEl.textContent = `⚠️ 新賽季 Patch 可更新`;
+          updEl.className = "pill warn";
+        } else if (u.update_available) {
+          updEl.textContent = `⬆️ 有新版 v${u.latest_version}（目前 v${u.version}）`;
+          updEl.className = "pill warn";
+        } else {
+          updEl.textContent = `poe2brain v${u.version}`;
+          updEl.className = "pill ok";
+        }
+        updEl.onclick = () => {
+          const msg = (u.update_available || u.patch_outdated)
+            ? `偵測到新版本（目前 v${u.version}，最新 v${u.latest_version}）。\n\n在 Termux 執行以下指令即可一次更新平板介面與 poe2brain 核心：\nbash ~/update-poe2brain.sh`
+            : `目前已是最新版本（poe2brain v${u.version} / Patch ${u.patch}）。\n\n之後要手動檢查並更新，在 Termux 執行：\nbash ~/update-poe2brain.sh`;
+          alert(msg);
+        };
+      } catch (_) {}
     }
 
     function appendMessage(role, htmlBody, metaLeft = "", metaRight = "", traces = []) {

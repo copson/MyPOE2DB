@@ -148,3 +148,8 @@ async def tools_pob_audit(req: PobAuditRequest) -> dict[str, Any]:
 @app.post("/api/tools/base")
 async def tools_base(req: BaseInspectRequest) -> dict[str, Any]:
     return await agent_bridge.direct_inspect_base(req.name, ilvl=req.ilvl)
+
+
+@app.get("/api/update-status")
+async def update_status(force: bool = False) -> dict[str, Any]:
+    return await agent_bridge.check_poe2brain_update(force=force)

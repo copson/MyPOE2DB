@@ -102,7 +102,16 @@ mkdir -p "${HOME}/.shortcuts"
 cp -f "${START_SCRIPT}" "${HOME}/.shortcuts/PoE2Brain.sh"
 chmod +x "${HOME}/.shortcuts/PoE2Brain.sh"
 
+UPDATE_SCRIPT="${HOME}/update-poe2brain.sh"
+if [ -f "${SCRIPT_DIR}/update_termux.sh" ]; then
+  tr -d '\r' < "${SCRIPT_DIR}/update_termux.sh" > "${UPDATE_SCRIPT}"
+  chmod +x "${UPDATE_SCRIPT}"
+  cp -f "${UPDATE_SCRIPT}" "${HOME}/.shortcuts/Update-PoE2Brain.sh"
+  chmod +x "${HOME}/.shortcuts/Update-PoE2Brain.sh"
+fi
+
 echo "[5/5] 安裝完成！"
 echo "1) （選填）編輯 API Key： nano ~/.poe2brain.env"
 echo "2) 啟動服務：            bash ~/start-poe2brain.sh"
 echo "3) 打開平板瀏覽器連線：  http://127.0.0.1:7860"
+echo "4) 日後一鍵更新：        bash ~/update-poe2brain.sh"

@@ -292,3 +292,35 @@ def test_poe2db_lookup_tool_registered_and_works() -> None:
         )
         assert bad_err is True
         assert "poe2db.tw" in bad_out
+
+
+def test_update_status_endpoint() -> None:
+    import json
+
+    async def fake_invoke(_profile, _name, _args):
+        payload = {
+            "version": "0.3.3",
+            "patch": "0.5.5",
+            "update": {
+                "latest_version": "0.3.4",
+                "latest_poe2_patch": "0.5.6",
+                "update_available": True,
+                "patch_outdated": False,
+                "should_notify": True,
+                "checked_at": "2026-12-07T02:30:00Z",
+            },
+        }
+        return json.dumps(payload), False, 12
+
+    agent_bridge._UPDATE_STATUS_CACHE["ts"] = 0.0
+    agent_bridge._UPDATE_STATUS_CACHE["data"] = None
+    with patch("agent_bridge.invoke_mcp_tool", side_effect=fake_invoke):
+        with TestClient(app) as client:
+            res = client.get("/api/update-status?force=true")
+            assert res.status_code == 200
+            data = res.json()
+            assert data["ok"] is True
+            assert data["version"] == "0.3.3"
+            assert data["latest_version"] == "0.3.4"
+            assert data["update_available"] is True
+            assert data["patch_outdated"] is False

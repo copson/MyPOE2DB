@@ -1088,6 +1088,61 @@ async def direct_waystone_regex(
             }
         return {"ok": not is_err, "data": data}
 
+
+_UPDATE_STATUS_TTL_SEC = 900.0
+_UPDATE_STATUS_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+
+
+async def check_poe2brain_update(force: bool = False) -> dict[str, Any]:
+    """Check upstream poe2brain version & patch freshness with a 15-minute cache."""
+    now = time.monotonic()
+    cached = _UPDATE_STATUS_CACHE.get("data")
+    if (
+        not force
+        and cached is not None
+        and (now - float(_UPDATE_STATUS_CACHE.get("ts") or 0.0)) < _UPDATE_STATUS_TTL_SEC
+    ):
+        return dict(cached)
+
+    try:
+        from poe2brain import __version__ as local_version
+    except Exception:
+        local_version = ""
+
+    try:
+        raw, is_err, _ = await invoke_mcp_tool("core", "poe2_status", {})
+        parsed = _safe_json_loads(raw)
+        if not is_err and isinstance(parsed, dict):
+            upd = parsed.get("update") if isinstance(parsed.get("update"), dict) else {}
+            result = {
+                "ok": True,
+                "version": str(parsed.get("version") or local_version),
+                "patch": str(parsed.get("patch") or POE2_PATCH),
+                "latest_version": str(upd.get("latest_version") or parsed.get("version") or local_version),
+                "latest_poe2_patch": str(upd.get("latest_poe2_patch") or ""),
+                "update_available": bool(upd.get("update_available", False)),
+                "patch_outdated": bool(upd.get("patch_outdated", False)),
+                "should_notify": bool(upd.get("should_notify", False)),
+                "checked_at": str(upd.get("checked_at") or ""),
+            }
+            _UPDATE_STATUS_CACHE["ts"] = now
+            _UPDATE_STATUS_CACHE["data"] = result
+            return dict(result)
+    except Exception:
+        pass
+
+    return {
+        "ok": False,
+        "version": local_version,
+        "patch": POE2_PATCH,
+        "latest_version": local_version,
+        "latest_poe2_patch": "",
+        "update_available": False,
+        "patch_outdated": False,
+        "should_notify": False,
+        "checked_at": "",
+    }
+
     legacy_args: dict[str, Any] = {"archetypes": archetypes or ["ci"]}
     if avoid_keywords:
         legacy_args["avoid_keywords"] = [to_simplified(x) for x in avoid_keywords]
@@ -1097,6 +1152,61 @@ async def direct_waystone_regex(
     raw, is_err, _ = await invoke_mcp_tool("core", "poe2_waystone_regex", legacy_args)
     data = _safe_json_loads(raw)
     return {"ok": not is_err, "data": data}
+
+
+_UPDATE_STATUS_TTL_SEC = 900.0
+_UPDATE_STATUS_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+
+
+async def check_poe2brain_update(force: bool = False) -> dict[str, Any]:
+    """Check upstream poe2brain version & patch freshness with a 15-minute cache."""
+    now = time.monotonic()
+    cached = _UPDATE_STATUS_CACHE.get("data")
+    if (
+        not force
+        and cached is not None
+        and (now - float(_UPDATE_STATUS_CACHE.get("ts") or 0.0)) < _UPDATE_STATUS_TTL_SEC
+    ):
+        return dict(cached)
+
+    try:
+        from poe2brain import __version__ as local_version
+    except Exception:
+        local_version = ""
+
+    try:
+        raw, is_err, _ = await invoke_mcp_tool("core", "poe2_status", {})
+        parsed = _safe_json_loads(raw)
+        if not is_err and isinstance(parsed, dict):
+            upd = parsed.get("update") if isinstance(parsed.get("update"), dict) else {}
+            result = {
+                "ok": True,
+                "version": str(parsed.get("version") or local_version),
+                "patch": str(parsed.get("patch") or POE2_PATCH),
+                "latest_version": str(upd.get("latest_version") or parsed.get("version") or local_version),
+                "latest_poe2_patch": str(upd.get("latest_poe2_patch") or ""),
+                "update_available": bool(upd.get("update_available", False)),
+                "patch_outdated": bool(upd.get("patch_outdated", False)),
+                "should_notify": bool(upd.get("should_notify", False)),
+                "checked_at": str(upd.get("checked_at") or ""),
+            }
+            _UPDATE_STATUS_CACHE["ts"] = now
+            _UPDATE_STATUS_CACHE["data"] = result
+            return dict(result)
+    except Exception:
+        pass
+
+    return {
+        "ok": False,
+        "version": local_version,
+        "patch": POE2_PATCH,
+        "latest_version": local_version,
+        "latest_poe2_patch": "",
+        "update_available": False,
+        "patch_outdated": False,
+        "should_notify": False,
+        "checked_at": "",
+    }
 
 
 async def direct_pob_audit(source: str, slot: str = "main") -> dict[str, Any]:
@@ -1135,3 +1245,58 @@ async def direct_inspect_base(name: str, ilvl: int = 82) -> dict[str, Any]:
                 if isinstance(data2, dict) and data2.get("found") is not False:
                     return {"ok": not is_err2, "data": data2}
     return {"ok": not is_err, "data": data}
+
+
+_UPDATE_STATUS_TTL_SEC = 900.0
+_UPDATE_STATUS_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+
+
+async def check_poe2brain_update(force: bool = False) -> dict[str, Any]:
+    """Check upstream poe2brain version & patch freshness with a 15-minute cache."""
+    now = time.monotonic()
+    cached = _UPDATE_STATUS_CACHE.get("data")
+    if (
+        not force
+        and cached is not None
+        and (now - float(_UPDATE_STATUS_CACHE.get("ts") or 0.0)) < _UPDATE_STATUS_TTL_SEC
+    ):
+        return dict(cached)
+
+    try:
+        from poe2brain import __version__ as local_version
+    except Exception:
+        local_version = ""
+
+    try:
+        raw, is_err, _ = await invoke_mcp_tool("core", "poe2_status", {})
+        parsed = _safe_json_loads(raw)
+        if not is_err and isinstance(parsed, dict):
+            upd = parsed.get("update") if isinstance(parsed.get("update"), dict) else {}
+            result = {
+                "ok": True,
+                "version": str(parsed.get("version") or local_version),
+                "patch": str(parsed.get("patch") or POE2_PATCH),
+                "latest_version": str(upd.get("latest_version") or parsed.get("version") or local_version),
+                "latest_poe2_patch": str(upd.get("latest_poe2_patch") or ""),
+                "update_available": bool(upd.get("update_available", False)),
+                "patch_outdated": bool(upd.get("patch_outdated", False)),
+                "should_notify": bool(upd.get("should_notify", False)),
+                "checked_at": str(upd.get("checked_at") or ""),
+            }
+            _UPDATE_STATUS_CACHE["ts"] = now
+            _UPDATE_STATUS_CACHE["data"] = result
+            return dict(result)
+    except Exception:
+        pass
+
+    return {
+        "ok": False,
+        "version": local_version,
+        "patch": POE2_PATCH,
+        "latest_version": local_version,
+        "latest_poe2_patch": "",
+        "update_available": False,
+        "patch_outdated": False,
+        "should_notify": False,
+        "checked_at": "",
+    }
