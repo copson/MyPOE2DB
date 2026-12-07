@@ -812,11 +812,18 @@
       const data = await res.json();
       const facts = (data.mechanic && data.mechanic.facts) || [];
       const records = data.records || [];
-      if (!facts.length && !records.length) {
-        $("kw-out").textContent = `查無符合「${query}」的 0.5.5 條目（建議改試英文原名）。`;
+      const web = data.web_lookup && data.web_lookup.ok ? data.web_lookup : null;
+      if (!facts.length && !records.length && !web) {
+        $("kw-out").textContent = `查無符合「${query}」的 0.5.5 條目（建議改試英文原名或貼 poe2db.tw 網址）。`;
         return;
       }
       let html = "";
+      if (web) {
+        html += `<div class="fact-card"><strong>[編年史 / Wiki 線上補充] ${esc(web.poe2db_title || web.wiki_title || query)}</strong><br/>`;
+        if (web.poe2db_excerpt) html += `<div style="margin-top:4px;">${esc(web.poe2db_excerpt.slice(0, 700))}</div>`;
+        if (web.wiki_extract) html += `<div style="margin-top:6px;color:var(--muted);"><strong>PoE2Wiki (${esc(web.wiki_title)}):</strong><br/>${esc(web.wiki_extract.slice(0, 1200))}</div>`;
+        html += `</div>`;
+      }
       facts.forEach((f) => {
         html += `<div class="fact-card"><strong>[0.5.5 規則] ${esc(f.title)}</strong><br/>${esc(f.poe2_live_rule)}<div class="trap">⚠️ PoE1/舊版陷阱：${esc(f.poe1_trap)}</div></div>`;
       });

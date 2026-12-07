@@ -7,7 +7,11 @@ import re
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
+from html import unescape
 from typing import Any
+from urllib.parse import unquote, urlparse
+
+import httpx
 
 from poe2brain.config import (
     POE2_PATCH,
@@ -97,7 +101,169 @@ SYSTEM_INSTRUCTION = """你是「PoE2Brain 繁中平板助手」，專門服務�
    - 若即時通貨匯率查詢在雲端環境受限，可補傳 `offline_prices=True` 重跑一次，並說明使用的是參考離線通貨價格；最後對比使用者提供的市集成品價格，給出明確結論與風險提示。
 5. **PoB2 分享碼 / 角色分析**：收到 PoB2 碼或 `pobb.in` 連結時，先用 `poe2_pob_load` 載入槽位，再呼叫 `poe2_pob_audit`（預設可帶 `lang="zh"`）或 `poe2_pob_stats` / `poe2_pob_supports` 分析，並將結果翻成流暢的繁體中文。
 6. **雲端 IP 市集限制說明**：本服務若部署在 Hugging Face 雲端環境，即時呼叫 GGG 官方 Trade2 API 時有可能觸發 `BrowserVerificationRequired` 或 403/429 驗證限制；若遇到此情況，請明確告訴使用者這是雲端機房 IP 限制，並引導改用離線做裝精算、PoB2 計算，或請使用者從遊戲內 `Ctrl+C` 複製裝備文字貼上來解析。
+7. **劇情任務物品、章節 Boss、NPC 與 `poe2db.tw` 網址查詢**：`poe2brain` 離線庫不含劇情章節與任務細節。遇到任務物品（例如 `鯊魚鰭` / `Shark Fin`）、章節支線 NPC、任務獎勵、怪物掉落出處，或使用者直接貼入 `poe2db.tw` / `poe2wiki.net` 連結，以及 `poe2_search_knowledge` 查無相關條目時，**必須呼叫 `poe2db_lookup`** 查詢繁中編年史與 PoE2 Wiki，再以繁體中文完整回答。
 """
+
+_ALLOWED_LOOKUP_HOSTS = frozenset(
+    {"poe2db.tw", "www.poe2db.tw", "poe2wiki.net", "www.poe2wiki.net"}
+)
+
+POE2DB_LOOKUP_SPEC: dict[str, Any] = {
+    "name": "poe2db_lookup",
+    "description": (
+        "Look up Path of Exile 2 campaign quests, quest items (任務物品), Act bosses, "
+        "NPCs, quest rewards, or any poe2db.tw / poe2wiki.net page when poe2brain's "
+        "offline DB does not cover it. Accepts query (Chinese or English) and/or url."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": (
+                    "Search term in Traditional/Simplified Chinese or English "
+                    "(e.g. '鯊魚鰭', 'Shark Fin', 'Tribal Medicine')."
+                ),
+            },
+            "url": {
+                "type": "string",
+                "description": (
+                    "Optional poe2db.tw or poe2wiki.net URL "
+                    "(e.g. 'https://poe2db.tw/tw/Shark_Fin')."
+                ),
+            },
+        },
+        "required": [],
+    },
+}
+
+
+def _clean_poe2db_html(html: str) -> tuple[str, str]:
+    title_match = re.search(r"<title>(.*?)</title>", html, re.S | re.I)
+    title = unescape(re.sub(r"\s+", " ", title_match.group(1))).strip() if title_match else ""
+
+    main_match = re.search(r"<main\b[^>]*>(.*?)</main>", html, re.S | re.I)
+    chunk = main_match.group(1) if main_match else html
+    chunk = re.sub(r"<script.*?</script>|<style.*?</style>", " ", chunk, flags=re.S | re.I)
+    text = unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", chunk))).strip()
+
+    for marker in ("ES Spanish", "PT Português", "TH ภาษาไทย"):
+        pos = text.find(marker)
+        if 0 <= pos < 1200:
+            text = text[pos + len(marker) :].strip()
+            break
+    end_pos = text.find("Edit Wikis Content is available")
+    if end_pos > 0:
+        text = text[:end_pos].strip()
+
+    return title, text[:3500]
+
+
+def _sync_poe2db_lookup(query: str = "", url: str = "") -> dict[str, Any]:
+    q = (query or "").strip()
+    u = (url or "").strip()
+    if not q and not u:
+        return {"ok": False, "error": "請提供 query 或 url。"}
+
+    parsed_url = None
+    if u:
+        parsed_url = urlparse(u)
+        if parsed_url.scheme not in ("http", "https") or (parsed_url.hostname or "").lower() not in _ALLOWED_LOOKUP_HOSTS:
+            return {"ok": False, "error": "僅支援查詢 poe2db.tw 或 poe2wiki.net 網址。"}
+
+    out: dict[str, Any] = {
+        "ok": False,
+        "query": q,
+        "poe2db_url": None,
+        "poe2db_title": "",
+        "poe2db_excerpt": "",
+        "english_name": "",
+        "wiki_title": "",
+        "wiki_url": None,
+        "wiki_extract": "",
+    }
+    headers = {
+        "User-Agent": "poe2brain-tablet/0.1 (personal helper)"
+    }
+
+    with httpx.Client(headers=headers, follow_redirects=True, timeout=12.0) as client:
+        # 1. poe2db.tw lookup
+        try:
+            host = (parsed_url.hostname or "").lower() if parsed_url else ""
+            resp = None
+            if u and host in ("poe2db.tw", "www.poe2db.tw"):
+                resp = client.get(u)
+            elif q and not u:
+                resp = client.get("https://poe2db.tw/tw/search", params={"q": q})
+
+            if resp is not None and resp.status_code == 200:
+                final_url = str(resp.url)
+                title, excerpt = _clean_poe2db_html(resp.text)
+                out["poe2db_url"] = final_url
+                out["poe2db_title"] = title
+                out["poe2db_excerpt"] = excerpt
+
+                en_name = ""
+                bt = re.search(r"BaseType\s+([A-Za-z][A-Za-z0-9' -]{1,60}?)(?:\s+BaseType|\s+Class|\s+Flags|$)", excerpt)
+                if bt:
+                    en_name = bt.group(1).strip()
+                else:
+                    slug = unquote(urlparse(final_url).path.rsplit("/", 1)[-1]).replace("_", " ").strip()
+                    if slug and slug.lower() != "search" and re.fullmatch(r"[A-Za-z0-9' -]+", slug):
+                        en_name = slug
+                out["english_name"] = en_name
+        except Exception as exc:
+            out["poe2db_error"] = str(exc)
+
+        # 2. poe2wiki.net MediaWiki API lookup (for quest walkthroughs, NPCs, rewards)
+        try:
+            wiki_term = out["english_name"]
+            if not wiki_term and u and (parsed_url.hostname or "").lower() in ("poe2wiki.net", "www.poe2wiki.net"):
+                wiki_term = unquote(parsed_url.path.rsplit("/", 1)[-1]).replace("_", " ").strip()
+            if not wiki_term and q and re.fullmatch(r"[A-Za-z0-9' _-]+", q):
+                wiki_term = q
+
+            if wiki_term:
+                sr = client.get(
+                    "https://www.poe2wiki.net/w/api.php",
+                    params={
+                        "action": "query",
+                        "list": "search",
+                        "srsearch": wiki_term,
+                        "format": "json",
+                        "srlimit": 3,
+                    },
+                )
+                if sr.status_code == 200:
+                    hits = sr.json().get("query", {}).get("search", [])
+                    if hits:
+                        wiki_title = str(hits[0]["title"])
+                        ex = client.get(
+                            "https://www.poe2wiki.net/w/api.php",
+                            params={
+                                "action": "query",
+                                "prop": "extracts",
+                                "explaintext": 1,
+                                "titles": wiki_title,
+                                "format": "json",
+                            },
+                        )
+                        if ex.status_code == 200:
+                            pages = ex.json().get("query", {}).get("pages", {})
+                            page_obj = next(iter(pages.values()), {})
+                            extract = str(page_obj.get("extract") or "").strip()
+                            out["wiki_title"] = wiki_title
+                            out["wiki_url"] = f"https://www.poe2wiki.net/wiki/{wiki_title.replace(' ', '_')}"
+                            out["wiki_extract"] = extract[:5000]
+        except Exception as exc:
+            out["wiki_error"] = str(exc)
+
+    out["ok"] = bool(out["poe2db_excerpt"] or out["wiki_extract"])
+    return out
+
+
+async def _run_poe2db_lookup(query: str = "", url: str = "") -> dict[str, Any]:
+    return await asyncio.to_thread(_sync_poe2db_lookup, query, url)
 
 
 class MissingApiKeyError(ValueError):
@@ -261,6 +427,8 @@ async def get_tool_specs(profile: str = "core") -> list[dict[str, Any]]:
                 "parameters": _normalize_tool_parameters(schema),
             }
         )
+    if not any(s["name"] == POE2DB_LOOKUP_SPEC["name"] for s in specs):
+        specs.append(dict(POE2DB_LOOKUP_SPEC))
     _TOOL_CACHE[prof] = specs
     return specs
 
@@ -369,6 +537,23 @@ async def invoke_mcp_tool(
     prof = "full" if str(profile).strip().lower() == "full" else "core"
     args = dict(arguments or {})
     start = time.perf_counter()
+
+    if name == "poe2db_lookup":
+        try:
+            res = await _run_poe2db_lookup(
+                query=str(args.get("query") or ""),
+                url=str(args.get("url") or ""),
+            )
+            text = json.dumps(res, ensure_ascii=False)
+            if len(text) > MAX_TOOL_OUTPUT_CHARS:
+                text = (
+                    text[:MAX_TOOL_OUTPUT_CHARS]
+                    + f"\n... [truncated {len(text) - MAX_TOOL_OUTPUT_CHARS} chars]"
+                )
+            return text, not bool(res.get("ok")), int((time.perf_counter() - start) * 1000)
+        except Exception as exc:
+            err_json = json.dumps({"error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False)
+            return err_json, True, int((time.perf_counter() - start) * 1000)
 
     async with _TOOL_LOCK:
         try:
@@ -843,12 +1028,25 @@ async def direct_knowledge_search(query: str, limit: int = 8) -> dict[str, Any]:
                     records = cand_recs
                     break
 
+    web_lookup: dict[str, Any] | None = None
+    if not records:
+        try:
+            if q_orig.startswith(("http://", "https://")):
+                cand_web = await _run_poe2db_lookup(url=q_orig)
+            else:
+                cand_web = await _run_poe2db_lookup(query=q_orig)
+            if cand_web.get("ok"):
+                web_lookup = cand_web
+        except Exception:
+            web_lookup = None
+
     return {
         "query": q_orig,
         "normalized_query": q_norm,
         "patch": POE2_PATCH,
         "mechanic": mech_data,
         "records": records,
+        "web_lookup": web_lookup,
     }
 
 

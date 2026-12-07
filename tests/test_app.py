@@ -221,3 +221,74 @@ def test_gemini_503_auto_fallback_mock(monkeypatch) -> None:
             assert "50%" in data["answer"]
 
     assert tried_models == ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+
+
+def test_poe2db_lookup_tool_registered_and_works() -> None:
+    import json
+
+    core_names = {t["name"] for t in asyncio.run(agent_bridge.get_tool_specs("core"))}
+    full_names = {t["name"] for t in asyncio.run(agent_bridge.get_tool_specs("full"))}
+    assert "poe2db_lookup" in core_names
+    assert "poe2db_lookup" in full_names
+
+    class FakeResp:
+        def __init__(self, status_code: int, text: str = "", url: str = "", json_data=None):
+            self.status_code = status_code
+            self.text = text
+            self.url = url
+            self._json = json_data
+
+        def json(self):
+            return self._json
+
+    class FakeHttpClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return None
+
+        def get(self, url, params=None):
+            if "poe2db.tw" in url:
+                return FakeResp(
+                    200,
+                    text="<html><head><title>鯊魚鰭 - 流亡2編年史</title></head><body><main>鯊魚鰭 任務物品 BaseType Shark Fin Class 任務物品</main></body></html>",
+                    url="https://poe2db.tw/tw/Shark_Fin",
+                )
+            if "poe2wiki.net" in url:
+                if params and params.get("list") == "search":
+                    return FakeResp(200, json_data={"query": {"search": [{"title": "Tribal Medicine"}]}})
+                return FakeResp(
+                    200,
+                    json_data={
+                        "query": {
+                            "pages": {
+                                "10825": {
+                                    "title": "Tribal Medicine",
+                                    "extract": "Take the Shark Fin to Kaimana in Ngakanu for Kaom's Lesson.",
+                                }
+                            }
+                        }
+                    },
+                )
+            return FakeResp(404)
+
+    with patch("agent_bridge.httpx.Client", FakeHttpClient):
+        out, is_err, _ = asyncio.run(
+            agent_bridge.invoke_mcp_tool("core", "poe2db_lookup", {"query": "鯊魚鰭"})
+        )
+        assert not is_err
+        data = json.loads(out)
+        assert data["ok"] is True
+        assert data["english_name"] == "Shark Fin"
+        assert data["wiki_title"] == "Tribal Medicine"
+        assert "Kaimana" in data["wiki_extract"]
+
+        bad_out, bad_err, _ = asyncio.run(
+            agent_bridge.invoke_mcp_tool("core", "poe2db_lookup", {"url": "https://example.com/evil"})
+        )
+        assert bad_err is True
+        assert "poe2db.tw" in bad_out
