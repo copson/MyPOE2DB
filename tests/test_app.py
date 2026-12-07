@@ -507,7 +507,20 @@ def test_trade_link_base_type_auto_converted_to_category_and_lossless_links(monk
 
     captured_calls: list[dict] = []
     calls = {"n": 0}
-    verified_url = "https://www.pathofexile.com/trade2/search/poe2/Forbidden%20Rites/H4sI_TEST_TOKEN"
+    gzip_qid = "H4sIAAAAAAAAAAAAAAAAAAAAAAAAA"
+    verified_url = f"https://www.pathofexile.com/trade2/search/poe2/Forbidden%20Rites/{gzip_qid}"
+    prefilled_url = "https://www.pathofexile.com/trade2/search/poe2/Forbidden%20Rites?q=%7B%22query%22%3A%7B%7D%7D"
+
+    # Short non-gzip server query_id should be preserved untouched
+    short_raw = json.dumps(
+        {
+            "verified": True,
+            "query_id": "AbCdEf1234",
+            "trade_url": "https://www.pathofexile.com/trade2/search/poe2/Forbidden%20Rites/AbCdEf1234",
+            "prefilled_url": prefilled_url,
+        }
+    )
+    assert json.loads(agent_bridge._prefer_browser_trade_url("poe2_trade_link", short_raw, False))["trade_url"].endswith("/AbCdEf1234")
 
     async def fake_invoke(profile, name, args):
         captured_calls.append({"profile": profile, "name": name, "args": dict(args)})
@@ -516,8 +529,10 @@ def test_trade_link_base_type_auto_converted_to_category_and_lossless_links(monk
                 {
                     "verified": True,
                     "league": "Forbidden Rites",
+                    "query_id": gzip_qid,
                     "total_matches": 10000,
                     "trade_url": verified_url,
+                    "prefilled_url": prefilled_url,
                     "summary": "weapon.crossbow | <=5",
                 }
             ),
@@ -566,6 +581,6 @@ def test_trade_link_base_type_auto_converted_to_category_and_lossless_links(monk
                 assert captured_calls[0]["args"]["price_currency"] == "exalted"
                 assert captured_calls[0]["args"]["fetch_sample"] == 5
                 assert len(data["trade_links"]) == 1
-                assert data["trade_links"][0]["url"] == verified_url
+                assert data["trade_links"][0]["url"] == prefilled_url
                 assert data["trade_links"][0]["verified"] is True
                 assert data["trade_links"][0]["total_matches"] == 10000

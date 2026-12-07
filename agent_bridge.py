@@ -832,6 +832,27 @@ def _normalize_trade_link_args(tool_name: str, tool_args: dict[str, Any]) -> dic
     return args
 
 
+_GZIP_TRADE_QID_RE = re.compile(r"/H4sI[A-Za-z0-9_-]{20,}$")
+
+
+def _prefer_browser_trade_url(tool_name: str, out_text: str, is_err: bool) -> str:
+    """Replace transient gzipped `/H4sI...` search IDs with stateless `?q=` URLs for reliable browser opening."""
+    if is_err or tool_name != "poe2_trade_link":
+        return out_text
+    data = _safe_json_loads(out_text)
+    if not isinstance(data, dict):
+        return out_text
+    trade_url = str(data.get("trade_url") or "").strip()
+    prefilled_url = str(data.get("prefilled_url") or "").strip()
+    qid = str(data.get("query_id") or "").strip()
+    if prefilled_url.startswith(("https://", "http://")) and (
+        qid.startswith("H4sI") or _GZIP_TRADE_QID_RE.search(trade_url)
+    ):
+        data["trade_url"] = prefilled_url
+        return json.dumps(data, ensure_ascii=False)
+    return out_text
+
+
 def _collect_trade_links(
     tool_name: str,
     out_text: str,
@@ -844,7 +865,15 @@ def _collect_trade_links(
     data = _safe_json_loads(out_text)
     if not isinstance(data, dict):
         return
-    url = str(data.get("trade_url") or data.get("prefilled_url") or "").strip()
+    trade_url = str(data.get("trade_url") or "").strip()
+    prefilled_url = str(data.get("prefilled_url") or "").strip()
+    qid = str(data.get("query_id") or "").strip()
+    if prefilled_url.startswith(("https://", "http://")) and (
+        qid.startswith("H4sI") or _GZIP_TRADE_QID_RE.search(trade_url)
+    ):
+        url = prefilled_url
+    else:
+        url = trade_url or prefilled_url
     if not url.startswith(("https://", "http://")):
         return
     entry = {
@@ -977,6 +1006,7 @@ async def _run_gemini_chat(
                 )
                 fc_args = _normalize_trade_link_args(fc_name, fc_args)
                 out_text, is_err, elapsed_ms = await invoke_mcp_tool(profile, fc_name, fc_args)
+                out_text = _prefer_browser_trade_url(fc_name, out_text, is_err)
                 _collect_trade_links(fc_name, out_text, is_err, trade_links)
                 traces.append(
                     {
@@ -1086,6 +1116,7 @@ async def _run_openai_chat(
             )
             tc_args = _normalize_trade_link_args(tc_name, tc_args)
             out_text, is_err, elapsed_ms = await invoke_mcp_tool(profile, tc_name, tc_args)
+            out_text = _prefer_browser_trade_url(tc_name, out_text, is_err)
             _collect_trade_links(tc_name, out_text, is_err, trade_links)
             traces.append(
                 {
