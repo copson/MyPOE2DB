@@ -623,3 +623,42 @@ def test_core_includes_pob_compare_and_dual_preload() -> None:
             assert 'slot="main"' in note_msg
             assert 'slot="ref"' in note_msg
             assert "poe2_pob_compare" in note_msg
+
+
+def test_optional_access_key_protection(monkeypatch) -> None:
+    monkeypatch.delenv("APP_ACCESS_KEY", raising=False)
+    with TestClient(app) as client:
+        h_open = client.get("/api/health").json()
+        assert h_open["auth_required"] is False
+        assert client.post("/api/tools/knowledge", json={"query": "能量護盾", "limit": 2}).status_code == 200
+
+    monkeypatch.setenv("APP_ACCESS_KEY", "poe2-secret-123")
+    with TestClient(app) as client:
+        home = client.get("/")
+        assert home.status_code == 200
+        assert 'id="auth-modal"' in home.text
+
+        h_locked = client.get("/api/health").json()
+        assert h_locked["auth_required"] is True
+
+        assert client.post("/api/chat", json={"message": "hi"}).status_code == 401
+        assert client.post("/api/tools/knowledge", json={"query": "能量護盾", "limit": 2}).status_code == 401
+
+        assert client.post("/api/auth/verify", json={"access_key": "wrong"}).status_code == 401
+        ok_verify = client.post("/api/auth/verify", json={"access_key": "poe2-secret-123"})
+        assert ok_verify.status_code == 200
+        assert ok_verify.json()["ok"] is True
+
+        r_hdr = client.post(
+            "/api/tools/knowledge",
+            json={"query": "能量護盾", "limit": 2},
+            headers={"X-Access-Key": "poe2-secret-123"},
+        )
+        assert r_hdr.status_code == 200
+
+        r_bearer = client.post(
+            "/api/tools/knowledge",
+            json={"query": "能量護盾", "limit": 2},
+            headers={"Authorization": "Bearer poe2-secret-123"},
+        )
+        assert r_bearer.status_code == 200

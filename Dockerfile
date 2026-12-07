@@ -38,6 +38,6 @@ COPY --chown=user:user agent_bridge.py /app/agent_bridge.py
 COPY --chown=user:user app.py /app/app.py
 COPY --chown=user:user static /app/static
 
-EXPOSE 7860
+EXPOSE 7860 8080
 
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "7860"]
+CMD ["sh", "-c", "exec uvicorn app:app --host 0.0.0.0 --port ${PORT:-7860}"]

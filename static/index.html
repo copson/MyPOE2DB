@@ -458,6 +458,54 @@
       font-size: 14px;
     }
     .md th { background: var(--surface-2); color: var(--gold); }
+    .auth-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      background: rgba(9, 11, 15, 0.88);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+    .auth-overlay.open { display: flex; }
+    .auth-card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--surface);
+      border: 1px solid rgba(212, 162, 76, 0.45);
+      border-radius: 16px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+    }
+    .auth-card h2 {
+      margin: 0;
+      font-size: 18px;
+      color: var(--gold);
+    }
+    .auth-card p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    .auth-card input {
+      width: 100%;
+      min-height: 46px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+    .auth-err {
+      color: var(--red);
+      font-size: 13px;
+      min-height: 18px;
+    }
   </style>
 </head>
 <body>
@@ -477,6 +525,7 @@
         <span id="badge-pob" class="pill">PoB2 檢查中…</span>
         <span id="badge-llm" class="pill">模型檢查中…</span>
         <span id="badge-update" class="pill" style="display:none;cursor:pointer" title="點擊查看更新指令"></span>
+        <button id="btn-auth-lock" class="btn" type="button" style="display:none">🔒 重新鎖定</button>
         <button id="btn-settings" class="btn" type="button">⚙️ 設定</button>
       </div>
     </div>
@@ -622,13 +671,91 @@
     </section>
   </main>
 
+  <div id="auth-modal" class="auth-overlay" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <div class="auth-card">
+      <h2 id="auth-title">🔒 請輸入工作台存取密碼</h2>
+      <p>此雲端工作台已啟用存取密碼（<code>APP_ACCESS_KEY</code>）保護，輸入一次即可記住於此瀏覽器。</p>
+      <input id="auth-key-input" type="password" placeholder="輸入存取密碼…" autocomplete="current-password" />
+      <button id="btn-auth-submit" class="btn primary" type="button">解鎖進入</button>
+      <div id="auth-err" class="auth-err"></div>
+    </div>
+  </div>
+
   <script>
     const sessionKey = "poe2brain_session_id";
     let sessionId = sessionStorage.getItem(sessionKey) || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
     sessionStorage.setItem(sessionKey, sessionId);
 
     const $ = (id) => document.getElementById(id);
+    const accessStorageKey = "poe2_access_key";
     let lastRegex = "";
+
+    function openAuthModal(errMsg = "") {
+      $("auth-err").textContent = errMsg;
+      $("auth-modal").classList.add("open");
+      setTimeout(() => $("auth-key-input").focus(), 50);
+    }
+
+    function closeAuthModal() {
+      $("auth-err").textContent = "";
+      $("auth-key-input").value = "";
+      $("auth-modal").classList.remove("open");
+    }
+
+    async function apiFetch(url, options = {}) {
+      const savedKey = localStorage.getItem(accessStorageKey) || "";
+      const headers = new Headers(options.headers || {});
+      if (savedKey) {
+        headers.set("X-Access-Key", savedKey);
+      }
+      const res = await fetch(url, { ...options, headers });
+      if (res.status === 401 && url !== "/api/auth/verify") {
+        localStorage.removeItem(accessStorageKey);
+        openAuthModal("存取密碼已失效或錯誤，請重新輸入。");
+      }
+      return res;
+    }
+
+    async function submitAccessKey() {
+      const key = $("auth-key-input").value.trim();
+      if (!key) {
+        $("auth-err").textContent = "請輸入存取密碼。";
+        return;
+      }
+      $("btn-auth-submit").disabled = true;
+      $("auth-err").textContent = "驗證中…";
+      try {
+        const res = await fetch("/api/auth/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ access_key: key }),
+        });
+        if (res.ok) {
+          localStorage.setItem(accessStorageKey, key);
+          closeAuthModal();
+          refreshUpdateStatus();
+        } else {
+          const data = await res.json().catch(() => ({}));
+          $("auth-err").textContent = data.detail || "存取密碼錯誤，請重新輸入。";
+        }
+      } catch (err) {
+        $("auth-err").textContent = `驗證失敗：${err.message}`;
+      } finally {
+        $("btn-auth-submit").disabled = false;
+      }
+    }
+
+    $("btn-auth-submit").addEventListener("click", submitAccessKey);
+    $("auth-key-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submitAccessKey();
+      }
+    });
+    $("btn-auth-lock").addEventListener("click", () => {
+      localStorage.removeItem(accessStorageKey);
+      openAuthModal("");
+    });
 
     function esc(str) {
       return String(str)
@@ -823,7 +950,30 @@
             fullOpt.textContent = `完整 ${data.tool_counts.full} 工具（全部能力）`;
           }
         }
-        refreshUpdateStatus();
+        if (data.auth_required) {
+          $("btn-auth-lock").style.display = "inline-flex";
+          const savedKey = localStorage.getItem(accessStorageKey) || "";
+          if (savedKey) {
+            const vRes = await fetch("/api/auth/verify", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ access_key: savedKey }),
+            }).catch(() => null);
+            if (vRes && vRes.ok) {
+              closeAuthModal();
+              refreshUpdateStatus();
+            } else {
+              localStorage.removeItem(accessStorageKey);
+              openAuthModal("");
+            }
+          } else {
+            openAuthModal("");
+          }
+        } else {
+          $("btn-auth-lock").style.display = "none";
+          closeAuthModal();
+          refreshUpdateStatus();
+        }
       } catch (e) {
         $("badge-llm").textContent = "連線失敗";
       }
@@ -832,7 +982,8 @@
     async function refreshUpdateStatus() {
       const updEl = $("badge-update");
       try {
-        const res = await fetch("/api/update-status");
+        const res = await apiFetch("/api/update-status");
+        if (!res.ok) return;
         const u = await res.json();
         if (!u || !u.version) return;
         updEl.style.display = "inline-flex";
@@ -902,7 +1053,7 @@
       $("btn-send").disabled = true;
 
       try {
-        const res = await fetch("/api/chat", {
+        const res = await apiFetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -950,7 +1101,7 @@
       }
     });
     $("btn-reset").addEventListener("click", async () => {
-      await fetch("/api/chat/reset", {
+      await apiFetch("/api/chat/reset", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ session_id: sessionId }),
@@ -971,12 +1122,16 @@
       if (!query) return;
       $("kw-input").value = query;
       $("kw-out").textContent = "查詢中…";
-      const res = await fetch("/api/tools/knowledge", {
+      const res = await apiFetch("/api/tools/knowledge", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query, limit: 8 }),
       });
       const data = await res.json();
+      if (!res.ok) {
+        $("kw-out").textContent = data.detail || `查詢失敗 (HTTP ${res.status})`;
+        return;
+      }
       const facts = (data.mechanic && data.mechanic.facts) || [];
       const records = data.records || [];
       const web = data.web_lookup && data.web_lookup.ok ? data.web_lookup : null;
@@ -1008,7 +1163,7 @@
     $("btn-regex").addEventListener("click", async () => {
       const archetypes = Array.from(document.querySelectorAll(".arch-chk:checked")).map((c) => c.value);
       $("regex-out").textContent = "計算中…";
-      const res = await fetch("/api/tools/regex", {
+      const res = await apiFetch("/api/tools/regex", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ archetypes: archetypes.length ? archetypes : ["ci"] }),
@@ -1043,7 +1198,7 @@
 
     $("btn-base").addEventListener("click", async () => {
       $("base-out").textContent = "查詢中…";
-      const res = await fetch("/api/tools/base", {
+      const res = await apiFetch("/api/tools/base", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1059,7 +1214,7 @@
       const src = $("pob-source").value.trim();
       if (!src) return;
       $("pob-out").textContent = "正在以無頭 PoB2 (LuaJIT) 載入並執行去水審計…";
-      const res = await fetch("/api/tools/pob-audit", {
+      const res = await apiFetch("/api/tools/pob-audit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ source: src, slot: "main" }),

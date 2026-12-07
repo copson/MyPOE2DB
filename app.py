@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import hmac
+import os
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -30,6 +32,49 @@ app = FastAPI(title="PoE2Brain Tablet Workbench", version="0.1.0", lifespan=life
 
 if STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+def _expected_access_key() -> str:
+    return (os.getenv("APP_ACCESS_KEY") or "").strip()
+
+
+def _extract_request_access_key(request: Request) -> str:
+    key = (request.headers.get("X-Access-Key") or "").strip()
+    if key:
+        return key
+    auth = (request.headers.get("Authorization") or "").strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return ""
+
+
+def _is_valid_access_key(provided: str, expected: str) -> bool:
+    return bool(provided) and hmac.compare_digest(provided, expected)
+
+
+@app.middleware("http")
+async def access_key_guard(request: Request, call_next):
+    expected = _expected_access_key()
+    if not expected:
+        return await call_next(request)
+
+    path = request.url.path
+    if (
+        request.method == "OPTIONS"
+        or path == "/"
+        or path.startswith("/static/")
+        or path in ("/api/health", "/api/auth/verify")
+    ):
+        return await call_next(request)
+
+    if path.startswith("/api/"):
+        provided = _extract_request_access_key(request)
+        if not _is_valid_access_key(provided, expected):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "此工作台已啟用存取密碼保護，請先輸入正確的存取密碼。"},
+            )
+    return await call_next(request)
 
 
 class ChatRequest(BaseModel):
@@ -69,6 +114,10 @@ class BaseInspectRequest(BaseModel):
     ilvl: int = Field(default=82, ge=1, le=100)
 
 
+class AuthVerifyRequest(BaseModel):
+    access_key: str = Field(default="", max_length=256)
+
+
 @app.get("/")
 async def serve_index() -> FileResponse:
     index_path = STATIC_DIR / "index.html"
@@ -96,8 +145,17 @@ async def health() -> dict[str, Any]:
         "openai_default_model": prov.openai_default_model,
         "openai_base_url_set": prov.openai_base_url_set,
         "default_provider": prov.default_provider,
+        "auth_required": bool(_expected_access_key()),
         "tool_counts": {"core": len(core_tools), "full": len(full_tools)},
     }
+
+
+@app.post("/api/auth/verify")
+async def verify_auth(req: AuthVerifyRequest) -> dict[str, Any]:
+    expected = _expected_access_key()
+    if not expected or _is_valid_access_key(req.access_key.strip(), expected):
+        return {"ok": True}
+    raise HTTPException(status_code=401, detail="存取密碼錯誤，請重新輸入。")
 
 
 @app.post("/api/chat")
