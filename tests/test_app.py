@@ -483,3 +483,89 @@ def test_league_selection_enforced_for_trade_tools(monkeypatch) -> None:
                 )
                 assert res2.status_code == 200
                 assert captured_calls[1]["args"]["league"] == "HC Forbidden Rites"
+
+
+def test_trade_link_base_type_auto_converted_to_category_and_lossless_links(monkeypatch) -> None:
+    import json
+
+    n1 = agent_bridge._normalize_trade_link_args("poe2_trade_link", {"base_type": "Crossbow", "max_price": 5})
+    assert n1["category"] == "weapon.crossbow"
+    assert "base_type" not in n1
+    assert n1["price_currency"] == "exalted"
+    assert n1["fetch_sample"] == 5
+
+    n2 = agent_bridge._normalize_trade_link_args("poe2_trade_link", {"base_type": "十字弓", "max_price": 5})
+    assert n2["category"] == "weapon.crossbow"
+    assert "base_type" not in n2
+
+    n3 = agent_bridge._normalize_trade_link_args("poe2_trade_link", {"base_type": "Engraved Crossbow", "max_price": 5})
+    assert n3["base_type"] == "Engraved Crossbow"
+    assert "category" not in n3
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    captured_calls: list[dict] = []
+    calls = {"n": 0}
+    verified_url = "https://www.pathofexile.com/trade2/search/poe2/Forbidden%20Rites/H4sI_TEST_TOKEN"
+
+    async def fake_invoke(profile, name, args):
+        captured_calls.append({"profile": profile, "name": name, "args": dict(args)})
+        return (
+            json.dumps(
+                {
+                    "verified": True,
+                    "league": "Forbidden Rites",
+                    "total_matches": 10000,
+                    "trade_url": verified_url,
+                    "summary": "weapon.crossbow | <=5",
+                }
+            ),
+            False,
+            20,
+        )
+
+    def fake_create(**_kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return SimpleNamespace(
+                id="int_norm_1",
+                output_text=None,
+                steps=[
+                    SimpleNamespace(
+                        type="function_call",
+                        id="fc_norm_1",
+                        name="poe2_trade_link",
+                        arguments={"base_type": "Crossbow", "max_price": 5},
+                    )
+                ],
+            )
+        return SimpleNamespace(
+            id="int_norm_2",
+            output_text="已幫你查好 5E 以內十字弓。",
+            steps=[SimpleNamespace(type="model_output", content=[SimpleNamespace(type="text", text="done")])],
+        )
+
+    fake_client = SimpleNamespace(interactions=SimpleNamespace(create=fake_create))
+    with patch("agent_bridge.invoke_mcp_tool", side_effect=fake_invoke):
+        with patch("google.genai.Client", return_value=fake_client):
+            with TestClient(app) as client:
+                res = client.post(
+                    "/api/chat",
+                    json={
+                        "session_id": "test-trade-norm-1",
+                        "message": "5E 買十字弓",
+                        "provider": "gemini",
+                        "league": "Forbidden Rites",
+                    },
+                )
+                assert res.status_code == 200
+                data = res.json()
+                assert captured_calls[0]["args"]["category"] == "weapon.crossbow"
+                assert "base_type" not in captured_calls[0]["args"]
+                assert captured_calls[0]["args"]["price_currency"] == "exalted"
+                assert captured_calls[0]["args"]["fetch_sample"] == 5
+                assert len(data["trade_links"]) == 1
+                assert data["trade_links"][0]["url"] == verified_url
+                assert data["trade_links"][0]["verified"] is True
+                assert data["trade_links"][0]["total_matches"] == 10000

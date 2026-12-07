@@ -104,7 +104,8 @@ SYSTEM_INSTRUCTION = """你是「PoE2Brain 繁中平板助手」，專門服務�
 5. **PoB2 分享碼 / 角色分析**：收到 PoB2 碼或 `pobb.in` 連結時，先用 `poe2_pob_load` 載入槽位，再呼叫 `poe2_pob_audit`（預設可帶 `lang="zh"`）或 `poe2_pob_stats` / `poe2_pob_supports` 分析，並將結果翻成流暢的繁體中文。
 6. **Trade2 即時市集與換裝查詢規範**：
    - 當使用者詢問指定預算與部位（例如「5E 買適合目前等級的十字弓」、「找 10D 以內提升」或裝備查價）時，請優先呼叫 `poe2_trade_link`（可搭配 `fetch_sample=5` 取得真實架上樣本與適當排序如 `dps_desc` / `price_asc`），或是搭配已載入的 PoB2 角色呼叫 `poe2_find_upgrades` / `poe2_plan_upgrades`。
-   - 回答市集查詢時，請列出真實抓到的樣本裝備名稱、價格、主要詞綴、即時買斷金幣費 (`gold_fee`)，並附上可點擊的官方 Trade2 搜尋連結 Markdown：`[開啟官方 Trade2 市集搜尋](<trade_url>)`。
+   - 呼叫 `poe2_trade_link` 查泛用裝備類別（如十字弓、弓、法杖、長杖、胸甲、戒指等）時，**必須填在 `category`（例如 `category="weapon.crossbow"`），不可填在 `base_type`**（`base_type` 僅用於具體底材名如 `Engraved Crossbow`、`Attuned Wand`）；設定 `max_price` 時請一併指定 `price_currency`（如 `"exalted"` 或 `"divine"`）。
+   - 回答市集查詢時，請列出真實抓到的樣本裝備名稱、價格、主要詞綴、即時買斷金幣費 (`gold_fee`)，並附上可點擊的官方 Trade2 搜尋連結 Markdown：`[開啟官方 Trade2 市集搜尋](<trade_url>)`（系統亦會在回答下方附上**已驗證無損的官方市集按鈕**）。
    - **賽季一致性**：呼叫任何包含 `league` 參數的市集、通貨匯率或升級工具（如 `poe2_trade_link`、`poe2_find_upgrades`、`poe2_plan_upgrades`、`poe2_currency_price`）時，務必使用使用者在首頁選擇的賽季（系統會在訊息前註明），除非使用者在提問文字中明確指定了其他賽季。
    - 若即時呼叫 GGG Trade2 API 偶發遇到 `BrowserVerificationRequired` 或 403/429 驗證限制，請如實告知使用者，並將工具產生的 `prefilled_url`（或 `trade_url`）整理成可點擊的 Markdown 超連結提供使用者自行點開查看。
 7. **劇情任務物品、章節 Boss、NPC 與 `poe2db.tw` 網址查詢**：`poe2brain` 離線庫不含劇情章節與任務細節。遇到任務物品（例如 `鯊魚鰭` / `Shark Fin`）、章節支線 NPC、任務獎勵、怪物掉落出處，或使用者直接貼入 `poe2db.tw` / `poe2wiki.net` 連結，以及 `poe2_search_knowledge` 查無相關條目時，**必須呼叫 `poe2db_lookup`** 查詢繁中編年史與 PoE2 Wiki，再以繁體中文完整回答。
@@ -789,6 +790,87 @@ def _apply_selected_league(
     return args
 
 
+def _normalize_trade_link_args(tool_name: str, tool_args: dict[str, Any]) -> dict[str, Any]:
+    """Fix common LLM parameter mistakes in `poe2_trade_link` (e.g. generic class in `base_type`)."""
+    if tool_name != "poe2_trade_link":
+        return tool_args
+
+    args = dict(tool_args)
+    try:
+        from poe2brain.trade.item_parser import resolve_slot_or_category
+    except Exception:
+        resolve_slot_or_category = None
+
+    if resolve_slot_or_category is not None:
+        base_val = args.get("base_type")
+        if base_val and not args.get("category"):
+            cand = resolve_slot_or_category(to_simplified(str(base_val).strip()))
+            if cand and "." in cand:
+                args["category"] = cand
+                args.pop("base_type", None)
+
+        cat_val = args.get("category")
+        if cat_val:
+            cand_cat = resolve_slot_or_category(to_simplified(str(cat_val).strip()))
+            if cand_cat:
+                args["category"] = cand_cat
+
+    if (args.get("max_price") is not None or args.get("min_price") is not None) and not str(
+        args.get("price_currency") or ""
+    ).strip():
+        args["price_currency"] = "exalted"
+
+    if (
+        not args.get("list_presets")
+        and not args.get("search_stats")
+        and not args.get("exchange_want")
+        and not args.get("exchange_have")
+    ):
+        if not args.get("fetch_sample"):
+            args["fetch_sample"] = 5
+
+    return args
+
+
+def _collect_trade_links(
+    tool_name: str,
+    out_text: str,
+    is_err: bool,
+    collected: list[dict[str, Any]],
+) -> None:
+    """Extract lossless Trade2 URLs from tool responses so links never suffer LLM transcription bugs."""
+    if is_err or tool_name not in ("poe2_trade_link", "poe2_find_upgrades", "poe2_plan_upgrades"):
+        return
+    data = _safe_json_loads(out_text)
+    if not isinstance(data, dict):
+        return
+    url = str(data.get("trade_url") or data.get("prefilled_url") or "").strip()
+    if not url.startswith(("https://", "http://")):
+        return
+    entry = {
+        "url": url,
+        "verified": bool(data.get("verified", False)),
+        "league": str(data.get("league") or ""),
+        "summary": str(data.get("summary") or ""),
+        "total_matches": data.get("total_matches"),
+        "tool": tool_name,
+    }
+    collected.append(entry)
+
+
+def _finalize_trade_links(collected: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deduplicate collected trade links and order verified links first."""
+    by_url: dict[str, dict[str, Any]] = {}
+    for item in collected:
+        url = item["url"]
+        prev = by_url.get(url)
+        if prev is None or (item.get("verified") and not prev.get("verified")):
+            by_url[url] = item
+    ordered = list(by_url.values())
+    ordered.sort(key=lambda x: (0 if x.get("verified") else 1))
+    return ordered
+
+
 def _build_gemini_client(api_key: str) -> Any:
     from google import genai
     from google.genai import types
@@ -813,7 +895,7 @@ async def _run_gemini_chat(
     profile: str,
     selected_league: str,
     raw_user_message: str,
-) -> tuple[str, list[dict[str, Any]], str, str | None]:
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], str, str | None]:
     client = _build_gemini_client(api_key)
     specs = await get_tool_specs(profile)
     specs_by_name = {s["name"]: s for s in specs}
@@ -822,6 +904,7 @@ async def _run_gemini_chat(
     candidates = _gemini_candidate_models(model)
 
     traces: list[dict[str, Any]] = []
+    trade_links: list[dict[str, Any]] = []
     last_transient_err: Exception | None = None
 
     for idx, candidate_model in enumerate(candidates):
@@ -874,7 +957,13 @@ async def _run_gemini_chat(
             if not function_calls:
                 session["gemini_id"] = prev_id
                 fallback_from = model if candidate_model != model else None
-                return _extract_gemini_text(interaction), traces, candidate_model, fallback_from
+                return (
+                    _extract_gemini_text(interaction),
+                    traces,
+                    _finalize_trade_links(trade_links),
+                    candidate_model,
+                    fallback_from,
+                )
 
             tool_results: list[dict[str, Any]] = []
             for fc in function_calls:
@@ -886,7 +975,9 @@ async def _run_gemini_chat(
                 fc_args = _apply_selected_league(
                     fc_name, fc_args, specs_by_name, selected_league, raw_user_message
                 )
+                fc_args = _normalize_trade_link_args(fc_name, fc_args)
                 out_text, is_err, elapsed_ms = await invoke_mcp_tool(profile, fc_name, fc_args)
+                _collect_trade_links(fc_name, out_text, is_err, trade_links)
                 traces.append(
                     {
                         "tool": fc_name,
@@ -912,7 +1003,13 @@ async def _run_gemini_chat(
 
         session["gemini_id"] = prev_id
         fallback_from = model if candidate_model != model else None
-        return "工具呼叫已達單輪上限，請把問題拆小一點再試一次。", traces, candidate_model, fallback_from
+        return (
+            "工具呼叫已達單輪上限，請把問題拆小一點再試一次。",
+            traces,
+            _finalize_trade_links(trade_links),
+            candidate_model,
+            fallback_from,
+        )
 
     raise RuntimeError(f"Gemini 備援模型皆暫時無法使用：{last_transient_err}")
 
@@ -927,7 +1024,7 @@ async def _run_openai_chat(
     profile: str,
     selected_league: str,
     raw_user_message: str,
-) -> tuple[str, list[dict[str, Any]]]:
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
     from openai import OpenAI
 
     client = OpenAI(api_key=api_key, base_url=base_url)
@@ -940,6 +1037,7 @@ async def _run_openai_chat(
 
     messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_INSTRUCTION}, *history]
     traces: list[dict[str, Any]] = []
+    trade_links: list[dict[str, Any]] = []
 
     for _ in range(MAX_TOOL_ROUNDS):
         resp = await asyncio.to_thread(
@@ -955,7 +1053,7 @@ async def _run_openai_chat(
             reply_text = (msg.content or "").strip() or "（模型未回傳文字內容，請重試。）"
             history.append({"role": "assistant", "content": reply_text})
             session["openai_messages"] = history[-MAX_OPENAI_HISTORY:]
-            return reply_text, traces
+            return reply_text, traces, _finalize_trade_links(trade_links)
 
         assistant_msg: dict[str, Any] = {
             "role": "assistant",
@@ -986,7 +1084,9 @@ async def _run_openai_chat(
             tc_args = _apply_selected_league(
                 tc_name, tc_args, specs_by_name, selected_league, raw_user_message
             )
+            tc_args = _normalize_trade_link_args(tc_name, tc_args)
             out_text, is_err, elapsed_ms = await invoke_mcp_tool(profile, tc_name, tc_args)
+            _collect_trade_links(tc_name, out_text, is_err, trade_links)
             traces.append(
                 {
                     "tool": tc_name,
@@ -1001,7 +1101,7 @@ async def _run_openai_chat(
             history.append(tool_msg)
 
     session["openai_messages"] = history[-MAX_OPENAI_HISTORY:]
-    return "工具呼叫已達單輪上限，請把問題拆小一點再試一次。", traces
+    return "工具呼叫已達單輪上限，請把問題拆小一點再試一次。", traces, _finalize_trade_links(trade_links)
 
 
 _POB_XML_RE = re.compile(r"<PathOfBuilding\b[\s\S]*?</PathOfBuilding>")
@@ -1166,7 +1266,7 @@ async def chat(
 
     fallback_from: str | None = None
     if chosen_provider == "gemini":
-        answer, traces, resolved_model, fallback_from = await _run_gemini_chat(
+        answer, traces, trade_links, resolved_model, fallback_from = await _run_gemini_chat(
             session_id=session_id,
             message=llm_message,
             api_key=resolved_key,
@@ -1176,7 +1276,7 @@ async def chat(
             raw_user_message=message,
         )
     else:
-        answer, traces = await _run_openai_chat(
+        answer, traces, trade_links = await _run_openai_chat(
             session_id=session_id,
             message=llm_message,
             api_key=resolved_key,
@@ -1195,6 +1295,7 @@ async def chat(
         "profile": prof,
         "league": selected_league,
         "answer": answer,
+        "trade_links": trade_links,
         "traces": all_traces,
         "elapsed_ms": int((time.perf_counter() - start) * 1000),
     }

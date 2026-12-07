@@ -283,6 +283,31 @@
       font-size: 12px;
       color: var(--muted);
     }
+    .trade-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .trade-link-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(212, 162, 76, 0.55);
+      background: rgba(212, 162, 76, 0.14);
+      color: var(--gold);
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 700;
+      min-height: 40px;
+    }
+    .trade-link-btn.verified {
+      border-color: rgba(52, 211, 153, 0.5);
+      background: rgba(52, 211, 153, 0.12);
+      color: var(--green);
+    }
     .composer {
       position: sticky;
       bottom: 0;
@@ -830,7 +855,7 @@
       } catch (_) {}
     }
 
-    function appendMessage(role, htmlBody, metaLeft = "", metaRight = "", traces = []) {
+    function appendMessage(role, htmlBody, metaLeft = "", metaRight = "", traces = [], tradeLinks = []) {
       const div = document.createElement("div");
       div.className = "msg " + role;
       let inner = "";
@@ -838,6 +863,22 @@
         inner += `<div class="msg-meta"><span>${esc(metaLeft)}</span><span>${esc(metaRight)}</span></div>`;
       }
       inner += `<div class="md">${htmlBody}</div>`;
+      const validLinks = Array.isArray(tradeLinks)
+        ? tradeLinks.filter((lk) => lk && typeof lk.url === "string" && /^https?:\/\//i.test(lk.url))
+        : [];
+      if (validLinks.length) {
+        inner += `<div class="trade-links">`;
+        validLinks.forEach((lk) => {
+          const isVerified = Boolean(lk.verified);
+          const matchPart = lk.total_matches != null ? ` · ${lk.total_matches} 筆` : "";
+          const leaguePart = lk.league ? ` · ${lk.league}` : "";
+          const label = isVerified
+            ? `🛒 開啟官方 Trade2 市集（已驗證${matchPart}${leaguePart}）`
+            : `🔗 開啟 Trade2 預填搜尋（${lk.league || "未驗證"}）`;
+          inner += `<a class="trade-link-btn ${isVerified ? "verified" : ""}" href="${esc(lk.url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
+        });
+        inner += `</div>`;
+      }
       if (traces && traces.length) {
         inner += `<details class="traces"><summary>已呼叫 ${traces.length} 次 poe2brain 真值工具（點擊展開）</summary>`;
         traces.forEach((t) => {
@@ -889,7 +930,8 @@
             renderMarkdown(data.answer),
             modelLabel,
             `${data.elapsed_ms} ms`,
-            data.traces || []
+            data.traces || [],
+            data.trade_links || []
           );
         }
       } catch (err) {
