@@ -101,7 +101,9 @@ SYSTEM_INSTRUCTION = """你是「PoE2Brain 繁中平板助手」，專門服務�
    - 使用 `poe2_craft_plan` 精算期望成本（`expected_cost_exalted` / `expected_cost_divine`）、`p50_cost_exalted`、`p80_cost_exalted`、`p95_cost_exalted` 與推薦步驟（`policy_steps`）。
    - `poe2_craft_plan` 可直接傳入底材英文名（如 `base="Attuned Wand"`）與目標詞綴關鍵字陣列（如 `target=["Spell Damage", "Lightning Spell Skills"]`、`ilvl=82`、`buy_exalted=1200`）；若不確定名稱可先用 `poe2_search_knowledge`（或完整工具集下的 `poe2_inspect_base`）確認。
    - 若即時通貨匯率查詢在雲端環境受限，可補傳 `offline_prices=True` 重跑一次，並說明使用的是參考離線通貨價格；最後對比使用者提供的市集成品價格，給出明確結論與風險提示。
-5. **PoB2 分享碼 / 角色分析**：收到 PoB2 碼或 `pobb.in` 連結時，先用 `poe2_pob_load` 載入槽位，再呼叫 `poe2_pob_audit`（預設可帶 `lang="zh"`）或 `poe2_pob_stats` / `poe2_pob_supports` 分析，並將結果翻成流暢的繁體中文。
+5. **PoB2 分享碼 / 角色分析與雙 BD 比對**：
+   - 收到單一 PoB2 碼、`pobb.in` 或 `poe.ninja` 連結時，先用 `poe2_pob_load` 載入槽位（若系統已無損預載至 `slot="main"` 則勿重複載入），再呼叫 `poe2_pob_audit`（預設可帶 `lang="zh"`）或 `poe2_pob_stats` / `poe2_pob_supports` 分析，並將結果翻成流暢的繁體中文。
+   - **雙 BD 比對分析**：當使用者提供兩個角色連結或 PoB2 分享碼要求比對（例如比較自己的角色與忍者網上的參考古靈 BD）時，系統會將第 1 個載入 `slot="main"`、第 2 個載入 `slot="ref"`；請直接呼叫 `poe2_pob_compare(slot_a="main", slot_b="ref", dewater=True, attribute=True, lang="zh-TW")`，以繁體中文整理去水後的 DPS／EHP 差距、歸因分析（裝備 vs 天賦 vs 寶石各貢獻多少）、關鍵裝備與天賦差異、洗點金幣費用，並給出優先改造順序。
 6. **Trade2 即時市集與換裝查詢規範**：
    - 當使用者詢問指定預算與部位（例如「5E 買適合目前等級的十字弓」、「找 10D 以內提升」或裝備查價）時，請優先呼叫 `poe2_trade_link`（可搭配 `fetch_sample=5` 取得真實架上樣本與適當排序如 `dps_desc` / `price_asc`），或是搭配已載入的 PoB2 角色呼叫 `poe2_find_upgrades` / `poe2_plan_upgrades`。
    - 呼叫 `poe2_trade_link` 查泛用裝備類別（如十字弓、弓、法杖、長杖、胸甲、戒指等）時，**必須填在 `category`（例如 `category="weapon.crossbow"`），不可填在 `base_type`**（`base_type` 僅用於具體底材名如 `Engraved Crossbow`、`Attuned Wand`）；設定 `max_price` 時請一併指定 `price_currency`（如 `"exalted"` 或 `"divine"`）。
@@ -405,6 +407,16 @@ def _sanitize_schema(
     return out
 
 
+_CORE_EXTRA_TOOLS: tuple[str, ...] = (
+    "poe2_ninja_character",
+    "poe2_pob_what_if",
+    "poe2_pob_fix_gaps",
+    "poe2_pob_suggest_nodes",
+    "poe2_pob_compare",
+    "poe2_pob_stats",
+)
+
+
 def _normalize_tool_parameters(raw_schema: dict[str, Any] | None) -> dict[str, Any]:
     cleaned = _sanitize_schema(raw_schema or {})
     if not isinstance(cleaned, dict):
@@ -439,13 +451,7 @@ async def get_tool_specs(profile: str = "core") -> list[dict[str, Any]]:
 
     if prof == "core":
         existing_names = {s["name"] for s in specs}
-        extra_names = (
-            "poe2_ninja_character",
-            "poe2_pob_what_if",
-            "poe2_pob_fix_gaps",
-            "poe2_pob_suggest_nodes",
-        )
-        missing_extras = [n for n in extra_names if n not in existing_names]
+        missing_extras = [n for n in _CORE_EXTRA_TOOLS if n not in existing_names]
         if missing_extras:
             full_server = get_mcp_server(profile="full")
             full_tools = await full_server.list_tools()
@@ -593,7 +599,8 @@ async def invoke_mcp_tool(
 
     async with _TOOL_LOCK:
         try:
-            server = get_mcp_server(profile=prof)
+            exec_prof = "full" if (prof == "full" or name in _CORE_EXTRA_TOOLS) else "core"
+            server = get_mcp_server(profile=exec_prof)
             raw = await server.call_tool(name, args)
             text = _extract_mcp_payload(raw)
 
@@ -1140,7 +1147,7 @@ _POB_CODE_RE = re.compile(
     r"(?<![A-Za-z0-9_+=/\-])(eN[A-Za-z0-9_+/=\s-]{120,})(?![A-Za-z0-9_+=/\-])"
 )
 _POB_SHARE_URL_RE = re.compile(
-    r"https?://(?:www\.)?(?:poe2?\.ninja/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:poe2/)?(?:pob|profile|builds)/[^\s<>\"']+|pobb\.in/[^\s<>\"']+)",
+    r"https?://(?:www\.)?(?:poe2?\.ninja/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:poe2/)?(?:pob|profile|builds)/[^\s<>\"'，。、；：！？）】》」』]+|pobb\.in/[^\s<>\"'，。、；：！？）】》」』]+)",
     re.IGNORECASE,
 )
 _NINJA_PROFILE_CHAR_RE = re.compile(
@@ -1197,68 +1204,132 @@ async def _resolve_pob_source(source: str) -> str:
     return s
 
 
-def _extract_pob_source(message: str) -> tuple[str | None, str]:
-    xml_match = _POB_XML_RE.search(message)
-    if xml_match:
-        src = xml_match.group(0).strip()
-        cleaned = (
-            message[: xml_match.start()]
-            + "[已省略 PoB2 原始 XML]"
-            + message[xml_match.end() :]
-        ).strip()
-        return src, cleaned or "請幫我分析這個 PoB2 構筑。"
+_URL_TRAIL_PUNCT = ".,;:!?)]}>。，、；：！？）】》」』"
 
-    code_match = _POB_CODE_RE.search(message)
-    if code_match:
-        compact = re.sub(r"\s+", "", code_match.group(1))
+
+def _extract_pob_sources(message: str, max_sources: int = 2) -> tuple[list[str], str]:
+    candidates: list[tuple[int, int, str, str, str]] = []
+    for m in _POB_XML_RE.finditer(message):
+        candidates.append((m.start(), m.end(), "xml", m.group(0).strip(), "[已省略 PoB2 原始 XML]"))
+    for m in _POB_CODE_RE.finditer(message):
+        compact = re.sub(r"\s+", "", m.group(1))
         if len(compact) >= 120:
-            cleaned = (
-                message[: code_match.start()]
-                + "[已省略 PoB2 原始匯出碼]"
-                + message[code_match.end() :]
-            ).strip()
-            return compact, cleaned or "請幫我分析這個 PoB2 分享碼。"
+            candidates.append((m.start(), m.end(), "code", compact, "[已省略 PoB2 原始匯出碼]"))
+    for m in _POB_SHARE_URL_RE.finditer(message):
+        raw_url = m.group(0).rstrip(_URL_TRAIL_PUNCT)
+        if raw_url:
+            candidates.append((m.start(), m.start() + len(raw_url), "url", raw_url, ""))
 
-    url_match = _POB_SHARE_URL_RE.search(message)
-    if url_match:
-        return url_match.group(0).strip(), message
+    if not candidates:
+        return [], message
 
-    return None, message
+    candidates.sort(key=lambda item: (item[0], -(item[1] - item[0])))
+    non_overlapping: list[tuple[int, int, str, str, str]] = []
+    last_end = -1
+    for item in candidates:
+        if item[0] >= last_end:
+            non_overlapping.append(item)
+            last_end = item[1]
+
+    sources: list[str] = []
+    seen: set[str] = set()
+    replace_spans: list[tuple[int, int, str]] = []
+    for start, end, kind, val, repl in non_overlapping:
+        if kind in ("xml", "code"):
+            replace_spans.append((start, end, repl))
+        if val not in seen and len(sources) < max_sources:
+            seen.add(val)
+            sources.append(val)
+
+    cleaned = message
+    for start, end, repl in sorted(replace_spans, key=lambda s: s[0], reverse=True):
+        cleaned = cleaned[:start] + repl + cleaned[end:]
+    cleaned = cleaned.strip()
+    if not cleaned:
+        cleaned = (
+            "請幫我對比這兩個 PoB2 構筑。"
+            if len(sources) >= 2
+            else "請幫我分析這個 PoB2 構筑。"
+        )
+    return sources, cleaned
+
+
+def _extract_pob_source(message: str) -> tuple[str | None, str]:
+    sources, cleaned = _extract_pob_sources(message, max_sources=1)
+    return (sources[0], cleaned) if sources else (None, cleaned)
 
 
 async def _preload_pob_if_present(message: str) -> tuple[str, list[dict[str, Any]]]:
-    source, cleaned_message = _extract_pob_source(message)
-    if not source:
+    sources, cleaned_message = _extract_pob_sources(message, max_sources=2)
+    if not sources:
         return message, []
 
-    resolved_source = await _resolve_pob_source(source)
-    out_text, is_err, elapsed_ms = await invoke_mcp_tool(
-        "full", "poe2_pob_load", {"source": resolved_source, "slot": "main", "lang": "zh"}
-    )
-    parsed = _safe_json_loads(out_text)
-    ok = (not is_err) and not (isinstance(parsed, dict) and parsed.get("error"))
-    trace = {
-        "tool": "poe2_pob_load (auto)",
-        "arguments": {"slot": "main", "source_len": len(source)},
-        "ok": ok,
-        "elapsed_ms": elapsed_ms,
-        "preview": out_text[:280],
-    }
+    slots = ("main", "ref")
+    traces: list[dict[str, Any]] = []
+    results: list[tuple[str, bool, str]] = []
 
-    if ok:
+    for idx, source in enumerate(sources):
+        slot_name = slots[idx]
+        resolved_source = await _resolve_pob_source(source)
+        out_text, is_err, elapsed_ms = await invoke_mcp_tool(
+            "full", "poe2_pob_load", {"source": resolved_source, "slot": slot_name, "lang": "zh"}
+        )
+        parsed = _safe_json_loads(out_text)
+        ok = (not is_err) and not (isinstance(parsed, dict) and parsed.get("error"))
+        traces.append(
+            {
+                "tool": "poe2_pob_load (auto)",
+                "arguments": {"slot": slot_name, "source_len": len(source)},
+                "ok": ok,
+                "elapsed_ms": elapsed_ms,
+                "preview": out_text[:280],
+            }
+        )
+        results.append((slot_name, ok, out_text))
+
+    if len(results) == 1:
+        _, ok, out_text = results[0]
+        if ok:
+            note = (
+                "\n\n[系統已無損預載入使用者提供的 PoB2 構筑至 slot=\"main\"，"
+                "請勿重複呼叫 poe2_pob_load，請直接對 slot=\"main\" 呼叫 "
+                "poe2_pob_audit、poe2_pob_stats、poe2_pob_supports 或 poe2_pob_what_if 進行分析。"
+                f"\n載入摘要：\n{out_text[:1800]}\n]"
+            )
+        else:
+            note = (
+                "\n\n[系統嘗試自動載入使用者提供的 PoB2 分享碼 / 連結至 slot=\"main\" 失敗，"
+                f"錯誤訊息：{out_text[:800]}。"
+                "請根據此錯誤如實向使用者說明原因（例如分享碼是否截斷、或 poe.ninja / 角色頁面是否設為公開）。]"
+            )
+        return cleaned_message + note, traces
+
+    all_ok = all(r[1] for r in results)
+    if all_ok:
+        summary_parts = [f'- slot="{s}" 載入摘要：\n{txt[:1000]}' for s, _, txt in results]
         note = (
-            "\n\n[系統已無損預載入使用者提供的 PoB2 構筑至 slot=\"main\"，"
-            "請勿重複呼叫 poe2_pob_load，請直接對 slot=\"main\" 呼叫 "
-            "poe2_pob_audit、poe2_pob_stats、poe2_pob_supports 或 poe2_pob_what_if 進行分析。"
-            f"\n載入摘要：\n{out_text[:1800]}\n]"
+            "\n\n[系統已無損預載入使用者提供的兩個 PoB2 構筑（第 1 個載入至 slot=\"main\"，第 2 個載入至 slot=\"ref\"），"
+            "請勿重複呼叫 poe2_pob_load，請直接呼叫 "
+            "poe2_pob_compare(slot_a=\"main\", slot_b=\"ref\", dewater=True, attribute=True, lang=\"zh-TW\") "
+            "進行去水比對、DPS/EHP 歸因分析與升級建議。\n"
+            + "\n".join(summary_parts)
+            + "\n]"
         )
     else:
+        status_parts = [
+            (
+                f'- slot="{s}" 載入成功：\n{txt[:700]}'
+                if ok
+                else f'- slot="{s}" 載入失敗，錯誤訊息：{txt[:600]}'
+            )
+            for s, ok, txt in results
+        ]
         note = (
-            "\n\n[系統嘗試自動載入使用者提供的 PoB2 分享碼 / 連結至 slot=\"main\" 失敗，"
-            f"錯誤訊息：{out_text[:800]}。"
-            "請根據此錯誤如實向使用者說明原因（例如分享碼是否截斷、或 poe.ninja / 角色頁面是否設為公開）。]"
+            "\n\n[系統嘗試自動載入兩個 PoB2 構筑，結果如下：\n"
+            + "\n".join(status_parts)
+            + "\n請如實說明失敗原因，並對已成功載入的槽位進行分析或引導補充公開角色連結。]"
         )
-    return cleaned_message + note, [trace]
+    return cleaned_message + note, traces
 
 
 async def chat(

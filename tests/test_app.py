@@ -584,3 +584,42 @@ def test_trade_link_base_type_auto_converted_to_category_and_lossless_links(monk
                 assert data["trade_links"][0]["url"] == prefilled_url
                 assert data["trade_links"][0]["verified"] is True
                 assert data["trade_links"][0]["total_matches"] == 10000
+
+
+def test_core_includes_pob_compare_and_dual_preload() -> None:
+    import json
+
+    core_names = {t["name"] for t in asyncio.run(agent_bridge.get_tool_specs("core"))}
+    assert "poe2_pob_compare" in core_names
+    assert "poe2_pob_stats" in core_names
+
+    msg = (
+        "這是我的角色 https://poe.ninja/zh-tw/poe2/profile/CL-Liu-CA-1749/forbiddenrites/character/魯萊魯厚，"
+        "我想比對這個古靈 https://poe.ninja/zh-tw/poe2/builds/forbiddenrites/character/TopPlayer-9999/GemlingGod。"
+    )
+    sources, _cleaned = agent_bridge._extract_pob_sources(msg)
+    assert len(sources) == 2
+    assert sources[0] == "https://poe.ninja/zh-tw/poe2/profile/CL-Liu-CA-1749/forbiddenrites/character/魯萊魯厚"
+    assert sources[1] == "https://poe.ninja/zh-tw/poe2/builds/forbiddenrites/character/TopPlayer-9999/GemlingGod"
+
+    fake_code = "eN" + ("Z" * 160)
+    calls: list[dict] = []
+
+    async def fake_invoke(profile, name, args):
+        calls.append({"profile": profile, "name": name, "args": dict(args)})
+        return json.dumps({"slot": args["slot"], "ok": True}), False, 12
+
+    with patch("agent_bridge._sync_fetch_ninja_profile_pob", return_value=fake_code) as m_fetch:
+        with patch("agent_bridge.invoke_mcp_tool", side_effect=fake_invoke):
+            note_msg, traces = asyncio.run(agent_bridge._preload_pob_if_present(msg))
+            m_fetch.assert_called_once_with(sources[0])
+            assert len(calls) == 2
+            assert calls[0]["args"]["slot"] == "main"
+            assert calls[0]["args"]["source"] == fake_code
+            assert calls[1]["args"]["slot"] == "ref"
+            assert calls[1]["args"]["source"] == "https://poe.ninja/poe2/builds/forbiddenrites/character/TopPlayer-9999/GemlingGod"
+            assert len(traces) == 2
+            assert all(t["ok"] is True for t in traces)
+            assert 'slot="main"' in note_msg
+            assert 'slot="ref"' in note_msg
+            assert "poe2_pob_compare" in note_msg
