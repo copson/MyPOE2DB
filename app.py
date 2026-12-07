@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from poe2brain.config import POE2_PATCH, get_pob2_paths
+from poe2brain.config import DEFAULT_LEAGUE, POE2_PATCH, get_pob2_paths
 
 import agent_bridge
 
@@ -39,6 +39,7 @@ class ChatRequest(BaseModel):
     model: str | None = None
     profile: str = "core"
     realm: str | None = None
+    league: str | None = None
     api_key: str | None = None
     base_url: str | None = None
 
@@ -87,6 +88,8 @@ async def health() -> dict[str, Any]:
         "patch": POE2_PATCH,
         "pob2_ready": get_pob2_paths().is_ready,
         "realm": realm,
+        "default_league": DEFAULT_LEAGUE,
+        "leagues": agent_bridge.get_available_leagues(),
         "gemini_configured": prov.gemini_configured,
         "gemini_default_model": prov.gemini_default_model,
         "openai_configured": prov.openai_configured,
@@ -108,6 +111,7 @@ async def chat_endpoint(req: ChatRequest) -> dict[str, Any]:
             model=req.model,
             profile=req.profile,
             realm=req.realm,
+            league=req.league,
             api_key=req.api_key,
             base_url=req.base_url,
         )

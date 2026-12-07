@@ -83,6 +83,29 @@
     }
     .pill.ok { color: var(--green); border-color: rgba(52, 211, 153, 0.35); }
     .pill.warn { color: var(--gold); border-color: rgba(212, 162, 76, 0.35); }
+    .league-select {
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(212, 162, 76, 0.45);
+      background: var(--surface-2);
+      color: var(--gold);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .league-select option {
+      background: var(--surface);
+      color: var(--text);
+    }
+    .md a {
+      color: var(--gold);
+      text-decoration: underline;
+      word-break: break-all;
+    }
+    .md a:hover {
+      color: #f6d58b;
+    }
     .btn {
       min-height: 44px;
       padding: 10px 16px;
@@ -418,6 +441,14 @@
       <div class="brand">🧠 PoE2Brain 0.5.5 平板工作台</div>
       <div class="badges">
         <span id="badge-patch" class="pill">Patch 0.5.5</span>
+        <select id="cfg-league" class="league-select" aria-label="選擇賽季" title="目前市集與通貨查詢賽季">
+          <option value="Forbidden Rites">Forbidden Rites（當前賽季普通）</option>
+          <option value="HC Forbidden Rites">HC Forbidden Rites（當前賽季專家）</option>
+          <option value="SSF Forbidden Rites">SSF Forbidden Rites（當前賽季獨狼）</option>
+          <option value="HC SSF Forbidden Rites">HC SSF Forbidden Rites（專家獨狼）</option>
+          <option value="Standard">Standard（永久標準服）</option>
+          <option value="Hardcore">Hardcore（永久專家服）</option>
+        </select>
         <span id="badge-pob" class="pill">PoB2 檢查中…</span>
         <span id="badge-llm" class="pill">模型檢查中…</span>
         <span id="badge-update" class="pill" style="display:none;cursor:pointer" title="點擊查看更新指令"></span>
@@ -488,6 +519,7 @@
         <button class="chip" type="button" data-prompt="PoE2 0.5.5 的能量護盾、被動格擋上限、偏斜減傷機制跟流放 1 有什麼不同？">🛡️ 能量護盾・格擋上限・偏斜</button>
         <button class="chip" type="button" data-prompt="幫我找 0.5.5 冷門、不用時空衣、去水傷害高且移速快的 Top 3 黑馬 BD">🐎 0.5.5 冷門高移速黑馬 BD</button>
         <button class="chip" type="button" data-prompt="幫我產生 CI 能量護盾專用的 50 字以內異界引路石防翻車正則，並列出對應詞綴復活次數。">🗺️ CI 50 字引路石正則</button>
+        <button class="chip" type="button" data-prompt="幫我查目前賽季，5E 以內、適合 93 等的高 DPS 十字弓，列 5 把真實裝備並附上官方市集連結。">🏹 5E 查即時市集十字弓</button>
       </div>
 
       <div id="chat-list" class="chat-list">
@@ -582,9 +614,35 @@
     }
 
     function inlineMd(text) {
-      return esc(text)
-        .replace(/`([^`]+)`/g, "<code>$1</code>")
-        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      let s = esc(text);
+      const inlineCodes = [];
+      s = s.replace(/`([^`]+)`/g, (_, code) => {
+        const idx = inlineCodes.length;
+        inlineCodes.push(`<code>${code}</code>`);
+        return `\u0000IC${idx}\u0000`;
+      });
+
+      const links = [];
+      s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+        const idx = links.length;
+        links.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+        return `\u0000LK${idx}\u0000`;
+      });
+
+      s = s.replace(/(https?:\/\/[^\s<>"'`\u0000]+)/g, (rawUrl) => {
+        const trailMatch = rawUrl.match(/([.,;:!?)\]}>。，、；：！？）】》」』]+)$/);
+        const trail = trailMatch ? trailMatch[1] : "";
+        const cleanUrl = trail ? rawUrl.slice(0, -trail.length) : rawUrl;
+        if (!cleanUrl) return rawUrl;
+        const idx = links.length;
+        links.push(`<a href="${cleanUrl}" target="_blank" rel="noopener noreferrer">${cleanUrl}</a>`);
+        return `\u0000LK${idx}\u0000${trail}`;
+      });
+
+      s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      s = s.replace(/\u0000LK(\d+)\u0000/g, (_, i) => links[Number(i)]);
+      s = s.replace(/\u0000IC(\d+)\u0000/g, (_, i) => inlineCodes[Number(i)]);
+      return s;
     }
 
     function renderMarkdown(md) {
@@ -668,6 +726,14 @@
       $(id).addEventListener("change", () => sessionStorage.setItem("poe2_" + id, $(id).value));
     });
 
+    const savedLeague = localStorage.getItem("poe2_cfg_league");
+    if (savedLeague) {
+      $("cfg-league").value = savedLeague;
+    }
+    $("cfg-league").addEventListener("change", () => {
+      localStorage.setItem("poe2_cfg_league", $("cfg-league").value);
+    });
+
     $("btn-settings").addEventListener("click", () => {
       $("settings-drawer").classList.toggle("open");
     });
@@ -701,6 +767,36 @@
         }
         if (!sessionStorage.getItem("poe2_cfg-realm") && data.realm) {
           $("cfg-realm").value = data.realm;
+        }
+        if (Array.isArray(data.leagues) && data.leagues.length) {
+          const leagueEl = $("cfg-league");
+          const prevVal = localStorage.getItem("poe2_cfg_league") || leagueEl.value;
+          leagueEl.innerHTML = "";
+          data.leagues.forEach((lg) => {
+            const opt = document.createElement("option");
+            opt.value = lg.value;
+            opt.textContent = lg.label;
+            leagueEl.appendChild(opt);
+          });
+          const values = data.leagues.map((lg) => lg.value);
+          if (prevVal && values.includes(prevVal)) {
+            leagueEl.value = prevVal;
+          } else if (data.default_league && values.includes(data.default_league)) {
+            leagueEl.value = data.default_league;
+          } else {
+            leagueEl.value = values[0];
+          }
+        }
+        if (data.tool_counts) {
+          const profEl = $("cfg-profile");
+          const coreOpt = profEl.querySelector('option[value="core"]');
+          const fullOpt = profEl.querySelector('option[value="full"]');
+          if (coreOpt && data.tool_counts.core) {
+            coreOpt.textContent = `精簡 ${data.tool_counts.core} 核心工具（推薦・較快）`;
+          }
+          if (fullOpt && data.tool_counts.full) {
+            fullOpt.textContent = `完整 ${data.tool_counts.full} 工具（全部能力）`;
+          }
         }
         refreshUpdateStatus();
       } catch (e) {
@@ -775,6 +871,7 @@
             model: $("cfg-model").value.trim() || null,
             profile: $("cfg-profile").value || "core",
             realm: $("cfg-realm").value || "international",
+            league: $("cfg-league").value || null,
             api_key: $("cfg-apikey").value.trim() || null,
             base_url: $("cfg-baseurl").value.trim() || null,
           }),

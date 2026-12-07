@@ -48,12 +48,16 @@ def test_http_endpoints_and_traditional_chinese_direct_tools() -> None:
         res_home = client.get("/")
         assert res_home.status_code == 200
         assert "PoE2Brain 0.5.5 平板工作台" in res_home.text
+        assert 'id="cfg-league"' in res_home.text
+        assert 'target="_blank"' in res_home.text
 
         res_health = client.get("/api/health")
         assert res_health.status_code == 200
         health = res_health.json()
         assert health["ok"] is True
         assert health["patch"] == "0.5.5"
+        assert isinstance(health.get("default_league"), str) and health["default_league"]
+        assert isinstance(health.get("leagues"), list) and len(health["leagues"]) >= 4
         assert health["tool_counts"]["core"] >= 21
         assert health["tool_counts"]["full"] >= 48
 
@@ -403,3 +407,79 @@ def test_ninja_zh_tw_profile_url_resolution_and_preload() -> None:
             assert calls[0]["args"]["source"] == fake_code
             assert traces[0]["ok"] is True
             assert 'slot="main"' in note_msg
+
+
+def test_league_selection_enforced_for_trade_tools(monkeypatch) -> None:
+    import json
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    captured_calls: list[dict] = []
+    round_state = {"step": 0, "tool_league": None}
+
+    async def fake_invoke(profile, name, args):
+        captured_calls.append({"profile": profile, "name": name, "args": dict(args)})
+        return json.dumps({"trade_url": "https://www.pathofexile.com/trade2/search/poe2/test", "sample_listings": []}), False, 15
+
+    def fake_create(**_kwargs):
+        round_state["step"] += 1
+        if round_state["step"] % 2 == 1:
+            tc_args = {"category": "weapon.crossbow", "max_price": 5, "price_currency": "exalted"}
+            if round_state["tool_league"] is not None:
+                tc_args["league"] = round_state["tool_league"]
+            return SimpleNamespace(
+                id=f"int_trade_{round_state['step']}",
+                output_text=None,
+                steps=[
+                    SimpleNamespace(
+                        type="function_call",
+                        id=f"fc_trade_{round_state['step']}",
+                        name="poe2_trade_link",
+                        arguments=tc_args,
+                    )
+                ],
+            )
+        return SimpleNamespace(
+            id=f"int_trade_done_{round_state['step']}",
+            output_text="已查詢完成。",
+            steps=[
+                SimpleNamespace(
+                    type="model_output",
+                    content=[SimpleNamespace(type="text", text="done")],
+                )
+            ],
+        )
+
+    fake_client = SimpleNamespace(interactions=SimpleNamespace(create=fake_create))
+    with patch("agent_bridge.invoke_mcp_tool", side_effect=fake_invoke):
+        with patch("google.genai.Client", return_value=fake_client):
+            with TestClient(app) as client:
+                # 1) Tool omits league -> homepage-selected Standard must be injected
+                res1 = client.post(
+                    "/api/chat",
+                    json={
+                        "session_id": "test-league-1",
+                        "message": "5E 買十字弓",
+                        "provider": "gemini",
+                        "league": "Standard",
+                    },
+                )
+                assert res1.status_code == 200
+                data1 = res1.json()
+                assert data1["league"] == "Standard"
+                assert captured_calls[0]["args"]["league"] == "Standard"
+
+                # 2) User explicitly asks for HC in message -> explicit HC Forbidden Rites preserved
+                round_state["tool_league"] = "HC Forbidden Rites"
+                res2 = client.post(
+                    "/api/chat",
+                    json={
+                        "session_id": "test-league-2",
+                        "message": "幫我查專家服 (HC) 5E 十字弓",
+                        "provider": "gemini",
+                        "league": "Standard",
+                    },
+                )
+                assert res2.status_code == 200
+                assert captured_calls[1]["args"]["league"] == "HC Forbidden Rites"

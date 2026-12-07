@@ -14,10 +14,12 @@ from urllib.parse import quote, unquote, urlparse
 import httpx
 
 from poe2brain.config import (
+    DEFAULT_LEAGUE,
     POE2_PATCH,
     GameRealm,
     get_game_realm,
     get_pob2_paths,
+    normalize_league_name,
     set_game_realm,
 )
 from poe2brain.mcp_server import get_mcp_server
@@ -100,7 +102,11 @@ SYSTEM_INSTRUCTION = """你是「PoE2Brain 繁中平板助手」，專門服務�
    - `poe2_craft_plan` 可直接傳入底材英文名（如 `base="Attuned Wand"`）與目標詞綴關鍵字陣列（如 `target=["Spell Damage", "Lightning Spell Skills"]`、`ilvl=82`、`buy_exalted=1200`）；若不確定名稱可先用 `poe2_search_knowledge`（或完整工具集下的 `poe2_inspect_base`）確認。
    - 若即時通貨匯率查詢在雲端環境受限，可補傳 `offline_prices=True` 重跑一次，並說明使用的是參考離線通貨價格；最後對比使用者提供的市集成品價格，給出明確結論與風險提示。
 5. **PoB2 分享碼 / 角色分析**：收到 PoB2 碼或 `pobb.in` 連結時，先用 `poe2_pob_load` 載入槽位，再呼叫 `poe2_pob_audit`（預設可帶 `lang="zh"`）或 `poe2_pob_stats` / `poe2_pob_supports` 分析，並將結果翻成流暢的繁體中文。
-6. **雲端 IP 市集限制說明**：本服務若部署在 Hugging Face 雲端環境，即時呼叫 GGG 官方 Trade2 API 時有可能觸發 `BrowserVerificationRequired` 或 403/429 驗證限制；若遇到此情況，請明確告訴使用者這是雲端機房 IP 限制，並引導改用離線做裝精算、PoB2 計算，或請使用者從遊戲內 `Ctrl+C` 複製裝備文字貼上來解析。
+6. **Trade2 即時市集與換裝查詢規範**：
+   - 當使用者詢問指定預算與部位（例如「5E 買適合目前等級的十字弓」、「找 10D 以內提升」或裝備查價）時，請優先呼叫 `poe2_trade_link`（可搭配 `fetch_sample=5` 取得真實架上樣本與適當排序如 `dps_desc` / `price_asc`），或是搭配已載入的 PoB2 角色呼叫 `poe2_find_upgrades` / `poe2_plan_upgrades`。
+   - 回答市集查詢時，請列出真實抓到的樣本裝備名稱、價格、主要詞綴、即時買斷金幣費 (`gold_fee`)，並附上可點擊的官方 Trade2 搜尋連結 Markdown：`[開啟官方 Trade2 市集搜尋](<trade_url>)`。
+   - **賽季一致性**：呼叫任何包含 `league` 參數的市集、通貨匯率或升級工具（如 `poe2_trade_link`、`poe2_find_upgrades`、`poe2_plan_upgrades`、`poe2_currency_price`）時，務必使用使用者在首頁選擇的賽季（系統會在訊息前註明），除非使用者在提問文字中明確指定了其他賽季。
+   - 若即時呼叫 GGG Trade2 API 偶發遇到 `BrowserVerificationRequired` 或 403/429 驗證限制，請如實告知使用者，並將工具產生的 `prefilled_url`（或 `trade_url`）整理成可點擊的 Markdown 超連結提供使用者自行點開查看。
 7. **劇情任務物品、章節 Boss、NPC 與 `poe2db.tw` 網址查詢**：`poe2brain` 離線庫不含劇情章節與任務細節。遇到任務物品（例如 `鯊魚鰭` / `Shark Fin`）、章節支線 NPC、任務獎勵、怪物掉落出處，或使用者直接貼入 `poe2db.tw` / `poe2wiki.net` 連結，以及 `poe2_search_knowledge` 查無相關條目時，**必須呼叫 `poe2db_lookup`** 查詢繁中編年史與 PoE2 Wiki，再以繁體中文完整回答。
 """
 
@@ -742,6 +748,47 @@ def _gemini_candidate_models(primary: str) -> list[str]:
     return candidates
 
 
+_EXPLICIT_LEAGUE_RE = re.compile(
+    r"(?:\b(?:hc|hardcore|ssf|hcssf|standard|forbidden\s+rites)\b|永久|專家|专家|獨狼|独狼|自力|標準服|标准服|禁忌)",
+    re.IGNORECASE,
+)
+
+
+def get_available_leagues() -> list[dict[str, str]]:
+    """Return selectable PoE2 leagues derived from poe2brain's current DEFAULT_LEAGUE."""
+    base = DEFAULT_LEAGUE
+    return [
+        {"value": base, "label": f"{base}（當前賽季普通）"},
+        {"value": f"HC {base}", "label": f"HC {base}（當前賽季專家）"},
+        {"value": f"SSF {base}", "label": f"SSF {base}（當前賽季獨狼）"},
+        {"value": f"HC SSF {base}", "label": f"HC SSF {base}（專家獨狼）"},
+        {"value": "Standard", "label": "Standard（永久標準服）"},
+        {"value": "Hardcore", "label": "Hardcore（永久專家服）"},
+    ]
+
+
+def _apply_selected_league(
+    tool_name: str,
+    tool_args: dict[str, Any],
+    specs_by_name: dict[str, dict[str, Any]],
+    selected_league: str,
+    raw_user_message: str,
+) -> dict[str, Any]:
+    """Ensure tools with a `league` parameter use the homepage-selected league unless overridden."""
+    spec = specs_by_name.get(tool_name) or {}
+    props = (spec.get("parameters") or {}).get("properties") or {}
+    if "league" not in props:
+        return tool_args
+    args = dict(tool_args)
+    cur = str(args.get("league") or "").strip()
+    if not cur:
+        args["league"] = selected_league
+        return args
+    if normalize_league_name(cur) != selected_league and not _EXPLICIT_LEAGUE_RE.search(raw_user_message):
+        args["league"] = selected_league
+    return args
+
+
 def _build_gemini_client(api_key: str) -> Any:
     from google import genai
     from google.genai import types
@@ -764,9 +811,12 @@ async def _run_gemini_chat(
     api_key: str,
     model: str,
     profile: str,
+    selected_league: str,
+    raw_user_message: str,
 ) -> tuple[str, list[dict[str, Any]], str, str | None]:
     client = _build_gemini_client(api_key)
     specs = await get_tool_specs(profile)
+    specs_by_name = {s["name"]: s for s in specs}
     tools = to_gemini_tools(specs)
     session = _SESSIONS.get(session_id)
     candidates = _gemini_candidate_models(model)
@@ -833,6 +883,9 @@ async def _run_gemini_chat(
                 fc_args = getattr(fc, "arguments", None) or {}
                 if not isinstance(fc_args, dict):
                     fc_args = {}
+                fc_args = _apply_selected_league(
+                    fc_name, fc_args, specs_by_name, selected_league, raw_user_message
+                )
                 out_text, is_err, elapsed_ms = await invoke_mcp_tool(profile, fc_name, fc_args)
                 traces.append(
                     {
@@ -872,11 +925,14 @@ async def _run_openai_chat(
     model: str,
     base_url: str | None,
     profile: str,
+    selected_league: str,
+    raw_user_message: str,
 ) -> tuple[str, list[dict[str, Any]]]:
     from openai import OpenAI
 
     client = OpenAI(api_key=api_key, base_url=base_url)
     specs = await get_tool_specs(profile)
+    specs_by_name = {s["name"]: s for s in specs}
     tools = to_openai_tools(specs)
     session = _SESSIONS.get(session_id)
     history: list[dict[str, Any]] = list(session.get("openai_messages") or [])
@@ -927,6 +983,9 @@ async def _run_openai_chat(
                     tc_args = {}
             except Exception:
                 tc_args = {}
+            tc_args = _apply_selected_league(
+                tc_name, tc_args, specs_by_name, selected_league, raw_user_message
+            )
             out_text, is_err, elapsed_ms = await invoke_mcp_tool(profile, tc_name, tc_args)
             traces.append(
                 {
@@ -1079,6 +1138,7 @@ async def chat(
     model: str | None = None,
     profile: str = "core",
     realm: str | None = None,
+    league: str | None = None,
     api_key: str | None = None,
     base_url: str | None = None,
 ) -> dict[str, Any]:
@@ -1086,6 +1146,8 @@ async def chat(
         ensure_default_realm(realm)
     else:
         ensure_default_realm()
+
+    selected_league = normalize_league_name(league)
 
     chosen_provider, resolved_key, resolved_model, resolved_base = _resolve_provider_and_creds(
         provider=provider,
@@ -1097,6 +1159,10 @@ async def chat(
     start = time.perf_counter()
 
     llm_message, preload_traces = await _preload_pob_if_present(message)
+    llm_message = (
+        f"[目前首頁選擇的賽季：{selected_league}；市集、通貨與升級查詢請優先使用此賽季。]\n"
+        + llm_message
+    )
 
     fallback_from: str | None = None
     if chosen_provider == "gemini":
@@ -1106,6 +1172,8 @@ async def chat(
             api_key=resolved_key,
             model=resolved_model,
             profile=prof,
+            selected_league=selected_league,
+            raw_user_message=message,
         )
     else:
         answer, traces = await _run_openai_chat(
@@ -1115,6 +1183,8 @@ async def chat(
             model=resolved_model,
             base_url=resolved_base,
             profile=prof,
+            selected_league=selected_league,
+            raw_user_message=message,
         )
 
     all_traces = [*preload_traces, *traces]
@@ -1123,6 +1193,7 @@ async def chat(
         "provider": chosen_provider,
         "model": resolved_model,
         "profile": prof,
+        "league": selected_league,
         "answer": answer,
         "traces": all_traces,
         "elapsed_ms": int((time.perf_counter() - start) * 1000),
@@ -1246,61 +1317,6 @@ async def direct_waystone_regex(
             }
         return {"ok": not is_err, "data": data}
 
-
-_UPDATE_STATUS_TTL_SEC = 900.0
-_UPDATE_STATUS_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
-
-
-async def check_poe2brain_update(force: bool = False) -> dict[str, Any]:
-    """Check upstream poe2brain version & patch freshness with a 15-minute cache."""
-    now = time.monotonic()
-    cached = _UPDATE_STATUS_CACHE.get("data")
-    if (
-        not force
-        and cached is not None
-        and (now - float(_UPDATE_STATUS_CACHE.get("ts") or 0.0)) < _UPDATE_STATUS_TTL_SEC
-    ):
-        return dict(cached)
-
-    try:
-        from poe2brain import __version__ as local_version
-    except Exception:
-        local_version = ""
-
-    try:
-        raw, is_err, _ = await invoke_mcp_tool("core", "poe2_status", {})
-        parsed = _safe_json_loads(raw)
-        if not is_err and isinstance(parsed, dict):
-            upd = parsed.get("update") if isinstance(parsed.get("update"), dict) else {}
-            result = {
-                "ok": True,
-                "version": str(parsed.get("version") or local_version),
-                "patch": str(parsed.get("patch") or POE2_PATCH),
-                "latest_version": str(upd.get("latest_version") or parsed.get("version") or local_version),
-                "latest_poe2_patch": str(upd.get("latest_poe2_patch") or ""),
-                "update_available": bool(upd.get("update_available", False)),
-                "patch_outdated": bool(upd.get("patch_outdated", False)),
-                "should_notify": bool(upd.get("should_notify", False)),
-                "checked_at": str(upd.get("checked_at") or ""),
-            }
-            _UPDATE_STATUS_CACHE["ts"] = now
-            _UPDATE_STATUS_CACHE["data"] = result
-            return dict(result)
-    except Exception:
-        pass
-
-    return {
-        "ok": False,
-        "version": local_version,
-        "patch": POE2_PATCH,
-        "latest_version": local_version,
-        "latest_poe2_patch": "",
-        "update_available": False,
-        "patch_outdated": False,
-        "should_notify": False,
-        "checked_at": "",
-    }
-
     legacy_args: dict[str, Any] = {"archetypes": archetypes or ["ci"]}
     if avoid_keywords:
         legacy_args["avoid_keywords"] = [to_simplified(x) for x in avoid_keywords]
@@ -1310,61 +1326,6 @@ async def check_poe2brain_update(force: bool = False) -> dict[str, Any]:
     raw, is_err, _ = await invoke_mcp_tool("core", "poe2_waystone_regex", legacy_args)
     data = _safe_json_loads(raw)
     return {"ok": not is_err, "data": data}
-
-
-_UPDATE_STATUS_TTL_SEC = 900.0
-_UPDATE_STATUS_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
-
-
-async def check_poe2brain_update(force: bool = False) -> dict[str, Any]:
-    """Check upstream poe2brain version & patch freshness with a 15-minute cache."""
-    now = time.monotonic()
-    cached = _UPDATE_STATUS_CACHE.get("data")
-    if (
-        not force
-        and cached is not None
-        and (now - float(_UPDATE_STATUS_CACHE.get("ts") or 0.0)) < _UPDATE_STATUS_TTL_SEC
-    ):
-        return dict(cached)
-
-    try:
-        from poe2brain import __version__ as local_version
-    except Exception:
-        local_version = ""
-
-    try:
-        raw, is_err, _ = await invoke_mcp_tool("core", "poe2_status", {})
-        parsed = _safe_json_loads(raw)
-        if not is_err and isinstance(parsed, dict):
-            upd = parsed.get("update") if isinstance(parsed.get("update"), dict) else {}
-            result = {
-                "ok": True,
-                "version": str(parsed.get("version") or local_version),
-                "patch": str(parsed.get("patch") or POE2_PATCH),
-                "latest_version": str(upd.get("latest_version") or parsed.get("version") or local_version),
-                "latest_poe2_patch": str(upd.get("latest_poe2_patch") or ""),
-                "update_available": bool(upd.get("update_available", False)),
-                "patch_outdated": bool(upd.get("patch_outdated", False)),
-                "should_notify": bool(upd.get("should_notify", False)),
-                "checked_at": str(upd.get("checked_at") or ""),
-            }
-            _UPDATE_STATUS_CACHE["ts"] = now
-            _UPDATE_STATUS_CACHE["data"] = result
-            return dict(result)
-    except Exception:
-        pass
-
-    return {
-        "ok": False,
-        "version": local_version,
-        "patch": POE2_PATCH,
-        "latest_version": local_version,
-        "latest_poe2_patch": "",
-        "update_available": False,
-        "patch_outdated": False,
-        "should_notify": False,
-        "checked_at": "",
-    }
 
 
 async def direct_pob_audit(source: str, slot: str = "main") -> dict[str, Any]:
