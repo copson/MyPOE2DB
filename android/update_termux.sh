@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/data/data/com.termux/files/usr/bin/bash
 set -euo pipefail
 
 WITH_POB2=0
@@ -36,6 +36,9 @@ if [ -f "${SRC_DIR}/android/update_termux.sh" ]; then
   mkdir -p "${HOME}/.shortcuts"
   cp -f "${HOME}/update-poe2brain.sh" "${HOME}/.shortcuts/Update-PoE2Brain.sh"
   chmod +x "${HOME}/.shortcuts/Update-PoE2Brain.sh"
+fi
+if command -v termux-fix-shebang >/dev/null 2>&1; then
+  termux-fix-shebang "${HOME}/start-poe2brain.sh" "${HOME}/update-poe2brain.sh" "${HOME}/.shortcuts/"*.sh 2>/dev/null || true
 fi
 
 echo "[2/4] 更新 Ubuntu 容器內的 poe2brain 上游核心與資料庫..."

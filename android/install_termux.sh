@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/data/data/com.termux/files/usr/bin/bash
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -59,7 +59,7 @@ fi
 
 START_SCRIPT="${HOME}/start-poe2brain.sh"
 cat > "${START_SCRIPT}" <<'EOF'
-#!/usr/bin/env bash
+#!/data/data/com.termux/files/usr/bin/bash
 set -euo pipefail
 
 HOST="127.0.0.1"
@@ -108,6 +108,9 @@ if [ -f "${SCRIPT_DIR}/update_termux.sh" ]; then
   chmod +x "${UPDATE_SCRIPT}"
   cp -f "${UPDATE_SCRIPT}" "${HOME}/.shortcuts/Update-PoE2Brain.sh"
   chmod +x "${HOME}/.shortcuts/Update-PoE2Brain.sh"
+fi
+if command -v termux-fix-shebang >/dev/null 2>&1; then
+  termux-fix-shebang "${START_SCRIPT}" "${HOME}/.shortcuts/PoE2Brain.sh" "${UPDATE_SCRIPT}" "${HOME}/.shortcuts/Update-PoE2Brain.sh" 2>/dev/null || true
 fi
 
 echo "[5/5] 安裝完成！"
