@@ -377,7 +377,7 @@ def test_chat_auto_preloads_raw_pob_code_without_passing_blob_to_llm(monkeypatch
     assert len(loaded_calls) == 1
     assert loaded_calls[0]["name"] == "poe2_pob_load"
     assert loaded_calls[0]["args"]["source"] == expected_compact
-    assert loaded_calls[0]["args"]["slot"] == "main"
+    assert loaded_calls[0]["args"]["slot"] == agent_bridge._scope_pob_slot("test-pob-preload", "main")
     assert len(llm_inputs) == 1
     assert expected_compact not in llm_inputs[0]
     assert 'slot="main"' in llm_inputs[0]
@@ -662,3 +662,120 @@ def test_optional_access_key_protection(monkeypatch) -> None:
             headers={"Authorization": "Bearer poe2-secret-123"},
         )
         assert r_bearer.status_code == 200
+
+
+def test_pob_slots_isolated_per_session(monkeypatch) -> None:
+    import json
+    from poe2brain.cli._fast_common import _fast_is_valid_slot_name
+
+    monkeypatch.delenv("APP_ACCESS_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    alice_main = agent_bridge._scope_pob_slot("alice", "main")
+    alice_ref = agent_bridge._scope_pob_slot("alice", "ref")
+    bob_main = agent_bridge._scope_pob_slot("bob", "main")
+    bob_ref = agent_bridge._scope_pob_slot("bob", "ref")
+
+    assert alice_main != bob_main
+    assert alice_ref != bob_ref
+    assert _fast_is_valid_slot_name(alice_main)
+    assert _fast_is_valid_slot_name(bob_ref)
+    assert agent_bridge._scope_pob_slot("alice", alice_main) == alice_main
+
+    cmp_scoped = agent_bridge._apply_session_pob_slots(
+        "poe2_pob_compare", {"slot_a": "main", "slot_b": "ref"}, "alice"
+    )
+    assert cmp_scoped["slot_a"] == alice_main
+    assert cmp_scoped["slot_b"] == alice_ref
+
+    audit_scoped = agent_bridge._apply_session_pob_slots("poe2_pob_audit", {}, "alice")
+    assert audit_scoped["slot"] == alice_main
+
+    regex_untouched = agent_bridge._apply_session_pob_slots(
+        "poe2_regex", {"domain": "waystone"}, "alice"
+    )
+    assert "slot" not in regex_untouched
+
+    captured_calls: list[dict] = []
+
+    async def fake_invoke(profile, name, args):
+        captured_calls.append({"profile": profile, "name": name, "args": dict(args)})
+        return json.dumps({"ok": True}), False, 10
+
+    step = {"n": 0}
+
+    def fake_create(**_kwargs):
+        step["n"] += 1
+        round_in_user = (step["n"] - 1) % 3
+        if round_in_user == 0:
+            return SimpleNamespace(
+                id=f"int_{step['n']}",
+                output_text=None,
+                steps=[
+                    SimpleNamespace(
+                        type="function_call",
+                        id=f"fc_a_{step['n']}",
+                        name="poe2_pob_audit",
+                        arguments={"lang": "zh"},
+                    )
+                ],
+            )
+        if round_in_user == 1:
+            return SimpleNamespace(
+                id=f"int_{step['n']}",
+                output_text=None,
+                steps=[
+                    SimpleNamespace(
+                        type="function_call",
+                        id=f"fc_b_{step['n']}",
+                        name="poe2_pob_compare",
+                        arguments={"slot_a": "main", "slot_b": "ref"},
+                    )
+                ],
+            )
+        return SimpleNamespace(
+            id=f"int_{step['n']}",
+            output_text="比對與審計完成。",
+            steps=[SimpleNamespace(type="model_output", content=[SimpleNamespace(type="text", text="done")])],
+        )
+
+    fake_client = SimpleNamespace(interactions=SimpleNamespace(create=fake_create))
+    code_alice = "eN" + ("A" * 160)
+    code_bob = "eN" + ("B" * 160)
+
+    with patch("agent_bridge.invoke_mcp_tool", side_effect=fake_invoke):
+        with patch("google.genai.Client", return_value=fake_client):
+            with TestClient(app) as client:
+                r_alice = client.post(
+                    "/api/chat",
+                    json={"session_id": "alice", "message": f"分析 {code_alice}", "provider": "gemini"},
+                )
+                assert r_alice.status_code == 200
+
+                r_bob = client.post(
+                    "/api/chat",
+                    json={"session_id": "bob", "message": f"分析 {code_bob}", "provider": "gemini"},
+                )
+                assert r_bob.status_code == 200
+
+    # Expect 3 calls per session: preload poe2_pob_load, poe2_pob_audit, poe2_pob_compare
+    assert len(captured_calls) == 6
+    alice_calls = captured_calls[:3]
+    bob_calls = captured_calls[3:]
+
+    assert alice_calls[0]["name"] == "poe2_pob_load"
+    assert alice_calls[0]["args"]["slot"] == alice_main
+    assert alice_calls[1]["name"] == "poe2_pob_audit"
+    assert alice_calls[1]["args"]["slot"] == alice_main
+    assert alice_calls[2]["name"] == "poe2_pob_compare"
+    assert alice_calls[2]["args"]["slot_a"] == alice_main
+    assert alice_calls[2]["args"]["slot_b"] == alice_ref
+
+    assert bob_calls[0]["name"] == "poe2_pob_load"
+    assert bob_calls[0]["args"]["slot"] == bob_main
+    assert bob_calls[1]["name"] == "poe2_pob_audit"
+    assert bob_calls[1]["args"]["slot"] == bob_main
+    assert bob_calls[2]["name"] == "poe2_pob_compare"
+    assert bob_calls[2]["args"]["slot_a"] == bob_main
+    assert bob_calls[2]["args"]["slot_b"] == bob_ref

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -797,6 +798,90 @@ def _apply_selected_league(
     return args
 
 
+_POB_REQUIRED_SLOT_TOOLS: frozenset[str] = frozenset(
+    {
+        "poe2_pob_load",
+        "poe2_pob_stats",
+        "poe2_pob_audit",
+        "poe2_pob_eval_item",
+        "poe2_pob_stat_weights",
+        "poe2_pob_suggest_nodes",
+        "poe2_pob_optimize_runes",
+        "poe2_pob_hc_audit",
+        "poe2_pob_calc_breakdown",
+        "poe2_pob_supports",
+        "poe2_pob_radius_jewels",
+        "poe2_pob_what_if",
+        "poe2_pob_import_local",
+        "poe2_pob_import_character",
+        "poe2_pob_export",
+        "poe2_pob_fix_gaps",
+        "poe2_pob_spirit",
+        "poe2_pob_tree",
+        "poe2_pob_ablate",
+        "poe2_pob_undo",
+        "poe2_pob_redo",
+        "poe2_pob_verify",
+        "poe2_find_upgrades",
+        "poe2_plan_upgrades",
+    }
+)
+
+_POB_OPTIONAL_SLOT_TOOLS: frozenset[str] = frozenset(
+    {
+        "poe2_regex",
+        "poe2_farming_strategy",
+        "poe2_filter_generate",
+        "poe2_filter_restyle",
+    }
+)
+
+
+def _session_slot_prefix(session_id: str) -> str:
+    digest = hashlib.sha256(session_id.strip().encode("utf-8")).hexdigest()[:10]
+    return f"s_{digest}_"
+
+
+def _scope_pob_slot(session_id: str | None, logical_slot: str | None) -> str:
+    base = (logical_slot or "main").strip() or "main"
+    sid = (session_id or "").strip()
+    if not sid:
+        return base
+    prefix = _session_slot_prefix(sid)
+    return base if base.startswith(prefix) else f"{prefix}{base}"
+
+
+def _apply_session_pob_slots(
+    tool_name: str,
+    tool_args: dict[str, Any],
+    session_id: str | None,
+) -> dict[str, Any]:
+    """Scope PoB2 build slots per session_id so concurrent users never overwrite each other."""
+    sid = (session_id or "").strip()
+    if not sid:
+        return tool_args
+
+    args = dict(tool_args)
+    if tool_name == "poe2_pob_compare":
+        args["slot_a"] = _scope_pob_slot(sid, str(args.get("slot_a") or "early"))
+        args["slot_b"] = _scope_pob_slot(sid, str(args.get("slot_b") or "main"))
+    elif tool_name in _POB_REQUIRED_SLOT_TOOLS:
+        if not (tool_name == "poe2_find_upgrades" and args.get("no_pob")):
+            args["slot"] = _scope_pob_slot(sid, str(args.get("slot") or "main"))
+    elif tool_name == "poe2_ninja_character":
+        if args.get("load_into_pob") or args.get("audit") or str(args.get("slot") or "").strip():
+            args["slot"] = _scope_pob_slot(sid, str(args.get("slot") or "main"))
+    elif tool_name in _POB_OPTIONAL_SLOT_TOOLS:
+        if str(args.get("slot") or "").strip():
+            args["slot"] = _scope_pob_slot(sid, str(args["slot"]))
+
+    if tool_name == "poe2_pob_what_if" and str(args.get("borrow_from_slot") or "").strip():
+        args["borrow_from_slot"] = _scope_pob_slot(sid, str(args["borrow_from_slot"]))
+    if tool_name == "poe2_craft_plan" and str(args.get("pob_slot") or "").strip():
+        args["pob_slot"] = _scope_pob_slot(sid, str(args["pob_slot"]))
+    return args
+
+
 def _normalize_trade_link_args(tool_name: str, tool_args: dict[str, Any]) -> dict[str, Any]:
     """Fix common LLM parameter mistakes in `poe2_trade_link` (e.g. generic class in `base_type`)."""
     if tool_name != "poe2_trade_link":
@@ -1012,6 +1097,7 @@ async def _run_gemini_chat(
                     fc_name, fc_args, specs_by_name, selected_league, raw_user_message
                 )
                 fc_args = _normalize_trade_link_args(fc_name, fc_args)
+                fc_args = _apply_session_pob_slots(fc_name, fc_args, session_id)
                 out_text, is_err, elapsed_ms = await invoke_mcp_tool(profile, fc_name, fc_args)
                 out_text = _prefer_browser_trade_url(fc_name, out_text, is_err)
                 _collect_trade_links(fc_name, out_text, is_err, trade_links)
@@ -1122,6 +1208,7 @@ async def _run_openai_chat(
                 tc_name, tc_args, specs_by_name, selected_league, raw_user_message
             )
             tc_args = _normalize_trade_link_args(tc_name, tc_args)
+            tc_args = _apply_session_pob_slots(tc_name, tc_args, session_id)
             out_text, is_err, elapsed_ms = await invoke_mcp_tool(profile, tc_name, tc_args)
             out_text = _prefer_browser_trade_url(tc_name, out_text, is_err)
             _collect_trade_links(tc_name, out_text, is_err, trade_links)
@@ -1259,7 +1346,10 @@ def _extract_pob_source(message: str) -> tuple[str | None, str]:
     return (sources[0], cleaned) if sources else (None, cleaned)
 
 
-async def _preload_pob_if_present(message: str) -> tuple[str, list[dict[str, Any]]]:
+async def _preload_pob_if_present(
+    message: str,
+    session_id: str | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
     sources, cleaned_message = _extract_pob_sources(message, max_sources=2)
     if not sources:
         return message, []
@@ -1269,23 +1359,27 @@ async def _preload_pob_if_present(message: str) -> tuple[str, list[dict[str, Any
     results: list[tuple[str, bool, str]] = []
 
     for idx, source in enumerate(sources):
-        slot_name = slots[idx]
+        logical_slot = slots[idx]
+        physical_slot = _scope_pob_slot(session_id, logical_slot)
         resolved_source = await _resolve_pob_source(source)
         out_text, is_err, elapsed_ms = await invoke_mcp_tool(
-            "full", "poe2_pob_load", {"source": resolved_source, "slot": slot_name, "lang": "zh"}
+            "full", "poe2_pob_load", {"source": resolved_source, "slot": physical_slot, "lang": "zh"}
         )
         parsed = _safe_json_loads(out_text)
         ok = (not is_err) and not (isinstance(parsed, dict) and parsed.get("error"))
+        trace_args: dict[str, Any] = {"slot": logical_slot, "source_len": len(source)}
+        if physical_slot != logical_slot:
+            trace_args["scoped_slot"] = physical_slot
         traces.append(
             {
                 "tool": "poe2_pob_load (auto)",
-                "arguments": {"slot": slot_name, "source_len": len(source)},
+                "arguments": trace_args,
                 "ok": ok,
                 "elapsed_ms": elapsed_ms,
                 "preview": out_text[:280],
             }
         )
-        results.append((slot_name, ok, out_text))
+        results.append((logical_slot, ok, out_text))
 
     if len(results) == 1:
         _, ok, out_text = results[0]
@@ -1360,7 +1454,7 @@ async def chat(
     prof = "full" if str(profile).strip().lower() == "full" else "core"
     start = time.perf_counter()
 
-    llm_message, preload_traces = await _preload_pob_if_present(message)
+    llm_message, preload_traces = await _preload_pob_if_present(message, session_id=session_id)
     llm_message = (
         f"[目前首頁選擇的賽季：{selected_league}；市集、通貨與升級查詢請優先使用此賽季。]\n"
         + llm_message
@@ -1531,22 +1625,27 @@ async def direct_waystone_regex(
     return {"ok": not is_err, "data": data}
 
 
-async def direct_pob_audit(source: str, slot: str = "main") -> dict[str, Any]:
+async def direct_pob_audit(
+    source: str,
+    slot: str = "main",
+    session_id: str | None = None,
+) -> dict[str, Any]:
     if not get_pob2_paths().is_ready:
         return {
             "ok": False,
             "error": "此環境尚未安裝無頭 PoB2 (LuaJIT) 執行檔；在 Hugging Face Docker Space 部署時會自動編譯就緒。",
         }
+    physical_slot = _scope_pob_slot(session_id, slot)
     resolved_src = await _resolve_pob_source(source)
     load_raw, load_err, _ = await invoke_mcp_tool(
-        "core", "poe2_pob_load", {"source": resolved_src, "slot": slot, "lang": "zh"}
+        "core", "poe2_pob_load", {"source": resolved_src, "slot": physical_slot, "lang": "zh"}
     )
     load_data = _safe_json_loads(load_raw)
     if load_err or (isinstance(load_data, dict) and load_data.get("error")):
         return {"ok": False, "error": load_data}
 
     audit_raw, audit_err, _ = await invoke_mcp_tool(
-        "core", "poe2_pob_audit", {"slot": slot, "lang": "zh"}
+        "core", "poe2_pob_audit", {"slot": physical_slot, "lang": "zh"}
     )
     audit_data = _safe_json_loads(audit_raw)
     return {"ok": not audit_err, "load": load_data, "audit": audit_data}

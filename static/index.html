@@ -1217,7 +1217,7 @@
       const res = await apiFetch("/api/tools/pob-audit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ source: src, slot: "main" }),
+        body: JSON.stringify({ source: src, slot: "main", session_id: sessionId }),
       });
       const data = await res.json();
       $("pob-out").textContent = JSON.stringify(data, null, 2);

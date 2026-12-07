@@ -107,6 +107,7 @@ class RegexRequest(BaseModel):
 class PobAuditRequest(BaseModel):
     source: str = Field(..., min_length=4, max_length=200000)
     slot: str = Field(default="main", min_length=1, max_length=24)
+    session_id: str | None = None
 
 
 class BaseInspectRequest(BaseModel):
@@ -204,7 +205,11 @@ async def tools_regex(req: RegexRequest) -> dict[str, Any]:
 
 @app.post("/api/tools/pob-audit")
 async def tools_pob_audit(req: PobAuditRequest) -> dict[str, Any]:
-    return await agent_bridge.direct_pob_audit(req.source, slot=req.slot)
+    return await agent_bridge.direct_pob_audit(
+        req.source,
+        slot=req.slot,
+        session_id=req.session_id,
+    )
 
 
 @app.post("/api/tools/base")
