@@ -22,6 +22,11 @@ MAX_TOOL_ROUNDS = 8
 MAX_TOOL_OUTPUT_CHARS = 24_000
 MAX_SESSIONS = 50
 MAX_OPENAI_HISTORY = 24
+DEFAULT_GEMINI_FALLBACK_MODELS: tuple[str, ...] = (
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+)
 
 _CJK_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 _TOOL_LOCK = asyncio.Lock()
@@ -490,6 +495,54 @@ def _extract_gemini_text(interaction: Any) -> str:
     return "\n".join(parts).strip() or "（模型未回傳文字內容，請重試或換一個問法。）"
 
 
+def _is_transient_gemini_error(exc: Exception) -> bool:
+    code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    if code in (429, 502, 503, 504):
+        return True
+    msg = str(exc).lower()
+    return any(
+        marker in msg
+        for marker in (
+            "503",
+            "429",
+            "service unavailable",
+            "unavailable",
+            "resource_exhausted",
+            "overloaded",
+            "too many requests",
+        )
+    )
+
+
+def _gemini_candidate_models(primary: str) -> list[str]:
+    raw_env = (os.environ.get("GEMINI_FALLBACK_MODELS") or "").strip()
+    extras = (
+        tuple(m.strip() for m in raw_env.split(",") if m.strip())
+        if raw_env
+        else DEFAULT_GEMINI_FALLBACK_MODELS
+    )
+    candidates: list[str] = []
+    for name in (primary, *extras):
+        if name and name not in candidates:
+            candidates.append(name)
+    return candidates
+
+
+def _build_gemini_client(api_key: str) -> Any:
+    from google import genai
+    from google.genai import types
+
+    try:
+        return genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(
+                retry_options=types.HttpRetryOptions(attempts=1)
+            ),
+        )
+    except TypeError:
+        return genai.Client(api_key=api_key)
+
+
 async def _run_gemini_chat(
     *,
     session_id: str,
@@ -497,70 +550,104 @@ async def _run_gemini_chat(
     api_key: str,
     model: str,
     profile: str,
-) -> tuple[str, list[dict[str, Any]]]:
-    from google import genai
-
-    client = genai.Client(api_key=api_key)
+) -> tuple[str, list[dict[str, Any]], str, str | None]:
+    client = _build_gemini_client(api_key)
     specs = await get_tool_specs(profile)
     tools = to_gemini_tools(specs)
     session = _SESSIONS.get(session_id)
-    prev_id: str | None = session.get("gemini_id")
+    candidates = _gemini_candidate_models(model)
 
-    current_input: Any = message
     traces: list[dict[str, Any]] = []
+    last_transient_err: Exception | None = None
 
-    for _ in range(MAX_TOOL_ROUNDS):
-        kwargs: dict[str, Any] = {
-            "model": model,
-            "input": current_input,
-            "tools": tools,
-            "system_instruction": SYSTEM_INSTRUCTION,
-        }
-        if prev_id:
-            kwargs["previous_interaction_id"] = prev_id
-
-        interaction = await asyncio.to_thread(client.interactions.create, **kwargs)
-        prev_id = getattr(interaction, "id", None) or prev_id
-
-        function_calls = [
-            step
-            for step in (getattr(interaction, "steps", None) or [])
-            if getattr(step, "type", None) == "function_call"
-        ]
-        if not function_calls:
-            session["gemini_id"] = prev_id
-            return _extract_gemini_text(interaction), traces
-
-        tool_results: list[dict[str, Any]] = []
-        for fc in function_calls:
-            fc_name = str(getattr(fc, "name", ""))
-            fc_id = str(getattr(fc, "id", ""))
-            fc_args = getattr(fc, "arguments", None) or {}
-            if not isinstance(fc_args, dict):
-                fc_args = {}
-            out_text, is_err, elapsed_ms = await invoke_mcp_tool(profile, fc_name, fc_args)
-            traces.append(
-                {
-                    "tool": fc_name,
-                    "arguments": fc_args,
-                    "ok": not is_err,
-                    "elapsed_ms": elapsed_ms,
-                    "preview": out_text[:280],
-                }
+    for idx, candidate_model in enumerate(candidates):
+        prev_id: str | None = session.get("gemini_id") if idx == 0 else None
+        if idx > 0 and traces:
+            tool_summary = "\n".join(
+                f"- {t['tool']}({json.dumps(t['arguments'], ensure_ascii=False)}): {t['preview']}"
+                for t in traces
             )
-            tool_results.append(
-                {
-                    "type": "function_result",
-                    "call_id": fc_id,
-                    "name": fc_name,
-                    "result": out_text,
-                    "is_error": is_err,
-                }
+            current_input: Any = (
+                f"使用者問題：{message}\n\n"
+                f"已先取得的工具查詢結果摘要：\n{tool_summary}\n\n"
+                "請根據以上資訊（若不足可再呼叫工具）用繁體中文回答。"
             )
-        current_input = tool_results
+        else:
+            current_input = message
 
-    session["gemini_id"] = prev_id
-    return "工具呼叫已達單輪上限，請把問題拆小一點再試一次。", traces
+        switched = False
+        for _ in range(MAX_TOOL_ROUNDS):
+            kwargs: dict[str, Any] = {
+                "model": candidate_model,
+                "input": current_input,
+                "tools": tools,
+                "system_instruction": SYSTEM_INSTRUCTION,
+            }
+            if prev_id:
+                kwargs["previous_interaction_id"] = prev_id
+
+            try:
+                interaction = await asyncio.to_thread(client.interactions.create, **kwargs)
+            except Exception as exc:
+                if _is_transient_gemini_error(exc) and idx + 1 < len(candidates):
+                    last_transient_err = exc
+                    switched = True
+                    break
+                if _is_transient_gemini_error(exc):
+                    tried = " → ".join(candidates)
+                    raise RuntimeError(
+                        f"Gemini 目前暫時忙碌（嘗試過 {tried} 皆回傳 503/429），請過幾秒再試，或改用「免 API Key 工具箱」。"
+                    ) from exc
+                raise
+
+            prev_id = getattr(interaction, "id", None) or prev_id
+
+            function_calls = [
+                step
+                for step in (getattr(interaction, "steps", None) or [])
+                if getattr(step, "type", None) == "function_call"
+            ]
+            if not function_calls:
+                session["gemini_id"] = prev_id
+                fallback_from = model if candidate_model != model else None
+                return _extract_gemini_text(interaction), traces, candidate_model, fallback_from
+
+            tool_results: list[dict[str, Any]] = []
+            for fc in function_calls:
+                fc_name = str(getattr(fc, "name", ""))
+                fc_id = str(getattr(fc, "id", ""))
+                fc_args = getattr(fc, "arguments", None) or {}
+                if not isinstance(fc_args, dict):
+                    fc_args = {}
+                out_text, is_err, elapsed_ms = await invoke_mcp_tool(profile, fc_name, fc_args)
+                traces.append(
+                    {
+                        "tool": fc_name,
+                        "arguments": fc_args,
+                        "ok": not is_err,
+                        "elapsed_ms": elapsed_ms,
+                        "preview": out_text[:280],
+                    }
+                )
+                tool_results.append(
+                    {
+                        "type": "function_result",
+                        "call_id": fc_id,
+                        "name": fc_name,
+                        "result": out_text,
+                        "is_error": is_err,
+                    }
+                )
+            current_input = tool_results
+
+        if switched:
+            continue
+
+        session["gemini_id"] = prev_id
+        fallback_from = model if candidate_model != model else None
+        return "工具呼叫已達單輪上限，請把問題拆小一點再試一次。", traces, candidate_model, fallback_from
+
+    raise RuntimeError(f"Gemini 備援模型皆暫時無法使用：{last_transient_err}")
 
 
 async def _run_openai_chat(
@@ -669,8 +756,9 @@ async def chat(
     prof = "full" if str(profile).strip().lower() == "full" else "core"
     start = time.perf_counter()
 
+    fallback_from: str | None = None
     if chosen_provider == "gemini":
-        answer, traces = await _run_gemini_chat(
+        answer, traces, resolved_model, fallback_from = await _run_gemini_chat(
             session_id=session_id,
             message=message,
             api_key=resolved_key,
@@ -687,7 +775,7 @@ async def chat(
             profile=prof,
         )
 
-    return {
+    out: dict[str, Any] = {
         "session_id": session_id,
         "provider": chosen_provider,
         "model": resolved_model,
@@ -696,6 +784,9 @@ async def chat(
         "traces": traces,
         "elapsed_ms": int((time.perf_counter() - start) * 1000),
     }
+    if fallback_from:
+        out["fallback_from"] = fallback_from
+    return out
 
 
 def reset_session(session_id: str) -> None:
@@ -766,15 +857,46 @@ async def direct_waystone_regex(
     avoid_keywords: list[str] | None = None,
     want_keywords: list[str] | None = None,
 ) -> dict[str, Any]:
-    args: dict[str, Any] = {
-        "archetypes": archetypes or ["ci"],
-    }
-    if avoid_keywords:
-        args["avoid_keywords"] = [to_simplified(x) for x in avoid_keywords]
-    if want_keywords:
-        args["want_keywords"] = [to_simplified(x) for x in want_keywords]
+    specs = await get_tool_specs("core")
+    tool_names = {s["name"] for s in specs}
 
-    raw, is_err, _ = await invoke_mcp_tool("core", "poe2_waystone_regex", args)
+    if "poe2_regex" in tool_names:
+        arch_map = {
+            "ci": "es_ci",
+            "es_ci": "es_ci",
+            "archmage": "mana_heavy",
+            "mana_heavy": "mana_heavy",
+            "leech": "leech",
+            "crit": "crit",
+            "evasion": "evasion",
+        }
+        mapped = [arch_map.get(a, a) for a in (archetypes or ["es_ci"])]
+        args: dict[str, Any] = {
+            "domain": "waystone",
+            "avoid_hazards": True,
+            "archetypes": mapped,
+            "max_chars": 50,
+        }
+        if avoid_keywords:
+            args["exclude"] = [to_simplified(x) for x in avoid_keywords]
+        if want_keywords:
+            args["must_match"] = [to_simplified(x) for x in want_keywords]
+        raw, is_err, _ = await invoke_mcp_tool("core", "poe2_regex", args)
+        data = _safe_json_loads(raw)
+        if isinstance(data, dict) and "regex" in data and "safe_runnable_regex" not in data:
+            data["safe_runnable_regex"] = {
+                "regex": data["regex"],
+                "char_length": data.get("char_length", len(data["regex"])),
+            }
+        return {"ok": not is_err, "data": data}
+
+    legacy_args: dict[str, Any] = {"archetypes": archetypes or ["ci"]}
+    if avoid_keywords:
+        legacy_args["avoid_keywords"] = [to_simplified(x) for x in avoid_keywords]
+    if want_keywords:
+        legacy_args["want_keywords"] = [to_simplified(x) for x in want_keywords]
+
+    raw, is_err, _ = await invoke_mcp_tool("core", "poe2_waystone_regex", legacy_args)
     data = _safe_json_loads(raw)
     return {"ok": not is_err, "data": data}
 
