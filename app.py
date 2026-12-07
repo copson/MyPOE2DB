@@ -33,7 +33,7 @@ if STATIC_DIR.is_dir():
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(..., min_length=1, max_length=12000)
+    message: str = Field(..., min_length=1, max_length=200000)
     session_id: str | None = None
     provider: str | None = None
     model: str | None = None
@@ -59,7 +59,7 @@ class RegexRequest(BaseModel):
 
 
 class PobAuditRequest(BaseModel):
-    source: str = Field(..., min_length=4, max_length=30000)
+    source: str = Field(..., min_length=4, max_length=200000)
     slot: str = Field(default="main", min_length=1, max_length=24)
 
 

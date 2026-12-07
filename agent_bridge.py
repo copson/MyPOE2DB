@@ -429,6 +429,32 @@ async def get_tool_specs(profile: str = "core") -> list[dict[str, Any]]:
         )
     if not any(s["name"] == POE2DB_LOOKUP_SPEC["name"] for s in specs):
         specs.append(dict(POE2DB_LOOKUP_SPEC))
+
+    if prof == "core":
+        existing_names = {s["name"] for s in specs}
+        extra_names = (
+            "poe2_ninja_character",
+            "poe2_pob_what_if",
+            "poe2_pob_fix_gaps",
+            "poe2_pob_suggest_nodes",
+        )
+        missing_extras = [n for n in extra_names if n not in existing_names]
+        if missing_extras:
+            full_server = get_mcp_server(profile="full")
+            full_tools = await full_server.list_tools()
+            for tool in full_tools:
+                t_name = str(tool.name)
+                if t_name in missing_extras:
+                    schema = getattr(tool, "inputSchema", None) or {}
+                    specs.append(
+                        {
+                            "name": t_name,
+                            "description": (getattr(tool, "description", None) or "").strip()
+                            or f"Execute {t_name}",
+                            "parameters": _normalize_tool_parameters(schema),
+                        }
+                    )
+
     _TOOL_CACHE[prof] = specs
     return specs
 
@@ -916,6 +942,78 @@ async def _run_openai_chat(
     return "工具呼叫已達單輪上限，請把問題拆小一點再試一次。", traces
 
 
+_POB_XML_RE = re.compile(r"<PathOfBuilding\b[\s\S]*?</PathOfBuilding>")
+_POB_CODE_RE = re.compile(
+    r"(?<![A-Za-z0-9_+=/\-])(eN[A-Za-z0-9_+/=\s-]{120,})(?![A-Za-z0-9_+=/\-])"
+)
+_POB_SHARE_URL_RE = re.compile(
+    r"https?://(?:www\.)?(?:poe\.ninja/poe2/(?:pob|profile|builds)/[^\s<>\"']+|pobb\.in/[^\s<>\"']+)"
+)
+
+
+def _extract_pob_source(message: str) -> tuple[str | None, str]:
+    xml_match = _POB_XML_RE.search(message)
+    if xml_match:
+        src = xml_match.group(0).strip()
+        cleaned = (
+            message[: xml_match.start()]
+            + "[已省略 PoB2 原始 XML]"
+            + message[xml_match.end() :]
+        ).strip()
+        return src, cleaned or "請幫我分析這個 PoB2 構筑。"
+
+    code_match = _POB_CODE_RE.search(message)
+    if code_match:
+        compact = re.sub(r"\s+", "", code_match.group(1))
+        if len(compact) >= 120:
+            cleaned = (
+                message[: code_match.start()]
+                + "[已省略 PoB2 原始匯出碼]"
+                + message[code_match.end() :]
+            ).strip()
+            return compact, cleaned or "請幫我分析這個 PoB2 分享碼。"
+
+    url_match = _POB_SHARE_URL_RE.search(message)
+    if url_match:
+        return url_match.group(0).strip(), message
+
+    return None, message
+
+
+async def _preload_pob_if_present(message: str) -> tuple[str, list[dict[str, Any]]]:
+    source, cleaned_message = _extract_pob_source(message)
+    if not source:
+        return message, []
+
+    out_text, is_err, elapsed_ms = await invoke_mcp_tool(
+        "full", "poe2_pob_load", {"source": source, "slot": "main", "lang": "zh"}
+    )
+    parsed = _safe_json_loads(out_text)
+    ok = (not is_err) and not (isinstance(parsed, dict) and parsed.get("error"))
+    trace = {
+        "tool": "poe2_pob_load (auto)",
+        "arguments": {"slot": "main", "source_len": len(source)},
+        "ok": ok,
+        "elapsed_ms": elapsed_ms,
+        "preview": out_text[:280],
+    }
+
+    if ok:
+        note = (
+            "\n\n[系統已無損預載入使用者提供的 PoB2 構筑至 slot=\"main\"，"
+            "請勿重複呼叫 poe2_pob_load，請直接對 slot=\"main\" 呼叫 "
+            "poe2_pob_audit、poe2_pob_stats、poe2_pob_supports 或 poe2_pob_what_if 進行分析。"
+            f"\n載入摘要：\n{out_text[:1800]}\n]"
+        )
+    else:
+        note = (
+            "\n\n[系統嘗試自動載入使用者提供的 PoB2 分享碼 / 連結至 slot=\"main\" 失敗，"
+            f"錯誤訊息：{out_text[:800]}。"
+            "請根據此錯誤如實向使用者說明原因（例如分享碼是否截斷、或 poe.ninja / 角色頁面是否設為公開）。]"
+        )
+    return cleaned_message + note, [trace]
+
+
 async def chat(
     *,
     session_id: str,
@@ -941,11 +1039,13 @@ async def chat(
     prof = "full" if str(profile).strip().lower() == "full" else "core"
     start = time.perf_counter()
 
+    llm_message, preload_traces = await _preload_pob_if_present(message)
+
     fallback_from: str | None = None
     if chosen_provider == "gemini":
         answer, traces, resolved_model, fallback_from = await _run_gemini_chat(
             session_id=session_id,
-            message=message,
+            message=llm_message,
             api_key=resolved_key,
             model=resolved_model,
             profile=prof,
@@ -953,20 +1053,21 @@ async def chat(
     else:
         answer, traces = await _run_openai_chat(
             session_id=session_id,
-            message=message,
+            message=llm_message,
             api_key=resolved_key,
             model=resolved_model,
             base_url=resolved_base,
             profile=prof,
         )
 
+    all_traces = [*preload_traces, *traces]
     out: dict[str, Any] = {
         "session_id": session_id,
         "provider": chosen_provider,
         "model": resolved_model,
         "profile": prof,
         "answer": answer,
-        "traces": traces,
+        "traces": all_traces,
         "elapsed_ms": int((time.perf_counter() - start) * 1000),
     }
     if fallback_from:

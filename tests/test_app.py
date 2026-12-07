@@ -324,3 +324,56 @@ def test_update_status_endpoint() -> None:
             assert data["latest_version"] == "0.3.4"
             assert data["update_available"] is True
             assert data["patch_outdated"] is False
+
+
+def test_chat_auto_preloads_raw_pob_code_without_passing_blob_to_llm(monkeypatch) -> None:
+    import json
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    part1 = "eN" + ("A" * 248)
+    part2 = "B" * 250
+    expected_compact = part1 + part2
+    user_message = f"幫我分析這個分享碼：\n{part1}\n{part2}\n哪裡可以提升？"
+
+    loaded_calls: list[dict] = []
+    llm_inputs: list[str] = []
+
+    async def fake_invoke(profile, name, args):
+        loaded_calls.append({"profile": profile, "name": name, "args": args})
+        return json.dumps({"slot": "main", "class_name": "Ranger", "ascendancy_name": "Deadeye"}), False, 42
+
+    def fake_create(**kwargs):
+        llm_inputs.append(str(kwargs["input"]))
+        return SimpleNamespace(
+            id="int_pob_preload_1",
+            output_text="已幫你分析完成：銳眼 DPS 與抗性配置如下。",
+            steps=[
+                SimpleNamespace(
+                    type="model_output",
+                    content=[SimpleNamespace(type="text", text="ok")],
+                )
+            ],
+        )
+
+    fake_client = SimpleNamespace(interactions=SimpleNamespace(create=fake_create))
+    with patch("agent_bridge.invoke_mcp_tool", side_effect=fake_invoke):
+        with patch("google.genai.Client", return_value=fake_client):
+            with TestClient(app) as client:
+                res = client.post(
+                    "/api/chat",
+                    json={"session_id": "test-pob-preload", "message": user_message, "provider": "gemini"},
+                )
+                assert res.status_code == 200
+                data = res.json()
+                assert data["traces"][0]["tool"] == "poe2_pob_load (auto)"
+                assert data["traces"][0]["ok"] is True
+
+    assert len(loaded_calls) == 1
+    assert loaded_calls[0]["name"] == "poe2_pob_load"
+    assert loaded_calls[0]["args"]["source"] == expected_compact
+    assert loaded_calls[0]["args"]["slot"] == "main"
+    assert len(llm_inputs) == 1
+    assert expected_compact not in llm_inputs[0]
+    assert 'slot="main"' in llm_inputs[0]
