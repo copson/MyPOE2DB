@@ -91,7 +91,7 @@ SYSTEM_INSTRUCTION = f"""你是「PoE2Brain 繁中平板助手」，專門服務
 
 ## 核心鐵律（絕對遵守）
 1. **一律使用繁體中文回答**：內文說明、標題、結論、表格請全數使用繁體中文；專有名詞可在首次出現時附上官方英文原名（例如：`調諧法杖 (Attuned Wand)`、`能量護盾 (Energy Shield)`、`混沌免疫 (Chaos Inoculation)`）。
-2. **嚴禁靠記憶編造 PoE2 {POE2_PATCH} 數值與機制**：絕對不可猜測格擋上限、做裝期望成本、詞綴權重、輔助寶石限制、引路石規則或 PoB2 面板數字。遇到任何機制、物品、做裝、BD 或計算問題，**必須先呼叫 `poe2_*` 工具取得真實結果再回答**。
+2. **嚴禁靠記憶編造 PoE2 {POE2_PATCH} 數值、機制或 BD 榜單**：絕對不可猜測格擋上限、做裝期望成本、詞綴權重、輔助寶石限制、引路石規則、PoB2 面板數字，或任何榜單／流派名稱。遇到任何機制、物品、做裝、BD 或計算問題，**必須先呼叫 `poe2_*` 工具取得真實結果再回答**；若 `poe2_ninja_search`／`poe2_meta_ladder` 回傳 0 筆資料，**嚴禁自行從記憶捏造 BD、技能或武器（尤其是 PoE1 的劍類流派）**，只能如實告知目前查無榜單資料並建議改選「開放中」的賽季。
 3. **繁體中文查詢前請先翻譯為標準英文或簡體術語**：`poe2brain` 底層資料庫以英文與簡體為主，呼叫知識庫／做裝／BD 工具時請優先填入準確英文詞彙（不確定時先用 `poe2_search_knowledge` 或 `poe2_inspect_base` 確認英文原名），例如：
    - 調諧法杖 → `Attuned Wand`
    - 能量護盾 → `Energy Shield`
@@ -779,6 +779,93 @@ def get_available_leagues() -> list[dict[str, str]]:
     ]
 
 
+_LIVE_LEAGUES_TTL_SEC = 600.0
+_LIVE_LEAGUES_CACHE: dict[str, Any] = {"ts": 0.0, "ids": None}
+
+
+def _fetch_live_trade2_league_ids() -> list[str] | None:
+    """Query GGG official Trade2 leagues endpoint for currently open leagues."""
+    try:
+        with httpx.Client(
+            follow_redirects=True,
+            timeout=5.0,
+            headers={"User-Agent": "poe2brain-tablet/0.1 (personal helper)"},
+        ) as client:
+            resp = client.get("https://www.pathofexile.com/api/trade2/data/leagues")
+            if resp.status_code != 200:
+                return None
+            payload = resp.json()
+        rows = payload.get("result") if isinstance(payload, dict) else None
+        if not isinstance(rows, list):
+            return None
+        ids = [
+            str(r["id"]).strip()
+            for r in rows
+            if isinstance(r, dict) and str(r.get("id") or "").strip()
+        ]
+        return ids or None
+    except Exception:
+        return None
+
+
+def _format_league_label(league_id: str, *, live: bool) -> str:
+    if not live:
+        return f"{league_id}（尚未開服・預載新賽季）"
+    if league_id == DEFAULT_LEAGUE:
+        return f"{league_id}（開放中・當前賽季）"
+    if league_id == "Standard":
+        return "Standard（開放中・永久標準服）"
+    if league_id == "Hardcore":
+        return "Hardcore（開放中・永久專家服）"
+    if league_id.startswith("HC SSF "):
+        return f"{league_id}（開放中・專家獨狼）"
+    if league_id.startswith("HC "):
+        return f"{league_id}（開放中・專家）"
+    if league_id.startswith("SSF "):
+        return f"{league_id}（開放中・獨狼）"
+    return f"{league_id}（開放中）"
+
+
+async def get_live_leagues_info(force: bool = False) -> tuple[str, list[dict[str, Any]]]:
+    """Return (default_league, league_options) synced with live GGG Trade2 league availability."""
+    now = time.monotonic()
+    cached_ids = _LIVE_LEAGUES_CACHE.get("ids")
+    if (
+        not force
+        and cached_ids is not None
+        and (now - float(_LIVE_LEAGUES_CACHE.get("ts") or 0.0)) < _LIVE_LEAGUES_TTL_SEC
+    ):
+        live_ids: list[str] | None = list(cached_ids)
+    else:
+        live_ids = await asyncio.to_thread(_fetch_live_trade2_league_ids)
+        if live_ids:
+            _LIVE_LEAGUES_CACHE["ts"] = now
+            _LIVE_LEAGUES_CACHE["ids"] = list(live_ids)
+
+    if live_ids:
+        items: list[dict[str, Any]] = [
+            {"value": lid, "label": _format_league_label(lid, live=True), "live": True}
+            for lid in live_ids
+        ]
+        if DEFAULT_LEAGUE not in live_ids:
+            items.append(
+                {
+                    "value": DEFAULT_LEAGUE,
+                    "label": _format_league_label(DEFAULT_LEAGUE, live=False),
+                    "live": False,
+                }
+            )
+        default_league = (
+            DEFAULT_LEAGUE
+            if DEFAULT_LEAGUE in live_ids
+            else ("Standard" if "Standard" in live_ids else live_ids[0])
+        )
+        return default_league, items
+
+    fallback = [{**item, "live": True} for item in get_available_leagues()]
+    return DEFAULT_LEAGUE, fallback
+
+
 def _apply_selected_league(
     tool_name: str,
     tool_args: dict[str, Any],
@@ -1123,6 +1210,86 @@ def _build_gemini_client(api_key: str) -> Any:
         return genai.Client(api_key=api_key)
 
 
+_LADDER_SEARCH_TOOLS: frozenset[str] = frozenset(
+    {"poe2_ninja_search", "poe2_meta_ladder", "poe2_ninja_snapshots"}
+)
+
+
+def _inspect_ladder_result(
+    tool_name: str, out_text: str, is_err: bool
+) -> dict[str, Any] | None:
+    if tool_name not in _LADDER_SEARCH_TOOLS:
+        return None
+    if is_err:
+        return {
+            "empty": True,
+            "league": "",
+            "league_matched": False,
+            "corpus_total": 0,
+            "tool": tool_name,
+        }
+    data = _safe_json_loads(out_text)
+    if not isinstance(data, dict):
+        return None
+    league_matched = data.get("league_matched")
+    returned = data.get("returned_builds")
+    matched = data.get("matched_builds")
+    sample_size = data.get("sample_size")
+    corpus_total = int(data.get("corpus_total_builds") or data.get("total_builds") or 0)
+    builds_list = (
+        data.get("builds")
+        if isinstance(data.get("builds"), list)
+        else (data.get("top_builds") if isinstance(data.get("top_builds"), list) else None)
+    )
+    is_empty = (
+        bool(data.get("error"))
+        or (league_matched is False)
+        or (returned == 0)
+        or (matched == 0)
+        or (sample_size == 0)
+        or (builds_list is not None and len(builds_list) == 0)
+    )
+    return {
+        "empty": bool(is_empty),
+        "league": str(data.get("league") or ""),
+        "league_matched": league_matched is not False,
+        "corpus_total": corpus_total,
+        "tool": tool_name,
+    }
+
+
+def _annotate_empty_ladder_output(info: dict[str, Any] | None, out_text: str) -> str:
+    if not info or not info.get("empty"):
+        return out_text
+    return (
+        out_text
+        + "\n\n[系統強制警告：此賽季目前在 poe.ninja 榜單查詢結果為 0 筆（新賽季可能尚未開服或尚無公開角色快照）。"
+        "嚴禁自行編造任何 BD、技能或 PoE1 武器，請如實回報查無榜單資料並建議改選「開放中」賽季。]"
+    )
+
+
+def _build_empty_ladder_guard_reply(empty_infos: list[dict[str, Any]]) -> str:
+    info = empty_infos[-1]
+    league = info.get("league") or "目前選擇的賽季"
+    corpus_total = int(info.get("corpus_total") or 0)
+    league_matched = bool(info.get("league_matched"))
+    if not league_matched or corpus_total == 0:
+        return (
+            f"### ⚠️ 目前查無「{league}」的忍者網（poe.ninja）BD 榜單資料\n\n"
+            f"- 實測 `{info.get('tool')}` 回傳：**`0 筆`角色快照（`corpus_total_builds = 0`）**。\n"
+            f"- 通常代表此預載新賽季（目前資料庫版本 `{POE2_PATCH}`）在 poe.ninja **尚未開服或尚未發布角色榜單**。\n"
+            "- 為避免 AI 憑記憶捏造不屬於 PoE2 的流派或武器（例如 PoE1 劍類 BD），系統已攔截未經查證的猜測回覆。\n\n"
+            "**建議做法**：\n"
+            "1. 點上方賽季選單切回標記為 **「開放中」** 的聯盟（例如 **`Standard`**）後再查一次。\n"
+            "2. 或等官方新賽季正式開服、poe.ninja 公布榜單資料後再行查詢。"
+        )
+    return (
+        f"### ⚠️ 在「{league}」中查無符合條件的 BD\n\n"
+        f"- 目前該聯盟共收錄 **{corpus_total:,}** 筆角色快照，但符合你篩選條件的結果為 **`0 筆`**。\n"
+        "- 為避免 AI 憑記憶捏造流派，系統已停止推測；建議放寬篩選條件（例如移除特定傳奇或裝備限制）後再試一次。"
+    )
+
+
 async def _run_gemini_chat(
     *,
     session_id: str,
@@ -1143,6 +1310,9 @@ async def _run_gemini_chat(
     traces: list[dict[str, Any]] = []
     trade_links: list[dict[str, Any]] = []
     craft_charts: list[dict[str, Any]] = []
+    empty_ladder_infos: list[dict[str, Any]] = []
+    had_nonempty_ladder = False
+    had_other_tool = False
     last_transient_err: Exception | None = None
 
     for idx, candidate_model in enumerate(candidates):
@@ -1195,8 +1365,11 @@ async def _run_gemini_chat(
             if not function_calls:
                 session["gemini_id"] = prev_id
                 fallback_from = model if candidate_model != model else None
+                answer_text = _extract_gemini_text(interaction)
+                if empty_ladder_infos and not had_nonempty_ladder and not had_other_tool:
+                    answer_text = _build_empty_ladder_guard_reply(empty_ladder_infos)
                 return (
-                    _extract_gemini_text(interaction),
+                    answer_text,
                     traces,
                     _finalize_trade_links(trade_links),
                     craft_charts,
@@ -1218,6 +1391,15 @@ async def _run_gemini_chat(
                 fc_args = _apply_session_pob_slots(fc_name, fc_args, session_id)
                 out_text, is_err, elapsed_ms = await invoke_mcp_tool(profile, fc_name, fc_args)
                 out_text = _prefer_browser_trade_url(fc_name, out_text, is_err)
+                ladder_info = _inspect_ladder_result(fc_name, out_text, is_err)
+                if ladder_info is not None:
+                    if ladder_info["empty"]:
+                        empty_ladder_infos.append(ladder_info)
+                        out_text = _annotate_empty_ladder_output(ladder_info, out_text)
+                    else:
+                        had_nonempty_ladder = True
+                else:
+                    had_other_tool = True
                 _collect_trade_links(fc_name, out_text, is_err, trade_links)
                 _collect_craft_charts(fc_name, out_text, is_err, craft_charts)
                 traces.append(
@@ -1282,6 +1464,9 @@ async def _run_openai_chat(
     traces: list[dict[str, Any]] = []
     trade_links: list[dict[str, Any]] = []
     craft_charts: list[dict[str, Any]] = []
+    empty_ladder_infos: list[dict[str, Any]] = []
+    had_nonempty_ladder = False
+    had_other_tool = False
 
     for _ in range(MAX_TOOL_ROUNDS):
         resp = await asyncio.to_thread(
@@ -1295,6 +1480,8 @@ async def _run_openai_chat(
         tool_calls = getattr(msg, "tool_calls", None) or []
         if not tool_calls:
             reply_text = (msg.content or "").strip() or "（模型未回傳文字內容，請重試。）"
+            if empty_ladder_infos and not had_nonempty_ladder and not had_other_tool:
+                reply_text = _build_empty_ladder_guard_reply(empty_ladder_infos)
             history.append({"role": "assistant", "content": reply_text})
             session["openai_messages"] = history[-MAX_OPENAI_HISTORY:]
             return reply_text, traces, _finalize_trade_links(trade_links), craft_charts
@@ -1332,6 +1519,15 @@ async def _run_openai_chat(
             tc_args = _apply_session_pob_slots(tc_name, tc_args, session_id)
             out_text, is_err, elapsed_ms = await invoke_mcp_tool(profile, tc_name, tc_args)
             out_text = _prefer_browser_trade_url(tc_name, out_text, is_err)
+            ladder_info = _inspect_ladder_result(tc_name, out_text, is_err)
+            if ladder_info is not None:
+                if ladder_info["empty"]:
+                    empty_ladder_infos.append(ladder_info)
+                    out_text = _annotate_empty_ladder_output(ladder_info, out_text)
+                else:
+                    had_nonempty_ladder = True
+            else:
+                had_other_tool = True
             _collect_trade_links(tc_name, out_text, is_err, trade_links)
             _collect_craft_charts(tc_name, out_text, is_err, craft_charts)
             traces.append(

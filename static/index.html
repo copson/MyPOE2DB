@@ -1041,6 +1041,7 @@
     }
     $("cfg-league").addEventListener("change", () => {
       localStorage.setItem("poe2_cfg_league", $("cfg-league").value);
+      localStorage.setItem("poe2_cfg_league_manual", "1");
     });
 
     $("btn-settings").addEventListener("click", () => {
@@ -1089,10 +1090,13 @@
             leagueEl.appendChild(opt);
           });
           const values = data.leagues.map((lg) => lg.value);
-          if (prevVal && values.includes(prevVal)) {
+          const prevObj = data.leagues.find((lg) => lg.value === prevVal);
+          const manualPick = localStorage.getItem("poe2_cfg_league_manual") === "1";
+          if (prevObj && (prevObj.live !== false || manualPick)) {
             leagueEl.value = prevVal;
           } else if (data.default_league && values.includes(data.default_league)) {
             leagueEl.value = data.default_league;
+            localStorage.setItem("poe2_cfg_league", data.default_league);
           } else {
             leagueEl.value = values[0];
           }

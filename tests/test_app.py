@@ -57,7 +57,7 @@ def test_http_endpoints_and_traditional_chinese_direct_tools() -> None:
         assert health["ok"] is True
         assert health["patch"] == agent_bridge.POE2_PATCH
         assert isinstance(health.get("default_league"), str) and health["default_league"]
-        assert isinstance(health.get("leagues"), list) and len(health["leagues"]) >= 4
+        assert isinstance(health.get("leagues"), list) and len(health["leagues"]) >= 2
         assert health["tool_counts"]["core"] >= 21
         assert health["tool_counts"]["full"] >= 48
 
@@ -864,3 +864,95 @@ def test_craft_charts_in_chat_and_direct_toolbox(monkeypatch) -> None:
             assert len(chat_data["craft_charts"]) == 1
             assert chat_data["craft_charts"][0]["kind"] == "craft_plan"
             assert chat_data["craft_charts"][0]["base_type"] == "Attuned Wand"
+
+
+def test_live_leagues_discovery_marks_unreleased_season() -> None:
+    agent_bridge._LIVE_LEAGUES_CACHE["ts"] = 0.0
+    agent_bridge._LIVE_LEAGUES_CACHE["ids"] = None
+
+    with patch("agent_bridge._fetch_live_trade2_league_ids", return_value=["Standard", "Hardcore"]):
+        default_lg, options = asyncio.run(agent_bridge.get_live_leagues_info(force=True))
+        assert default_lg == "Standard"
+        by_val = {o["value"]: o for o in options}
+        assert by_val["Standard"]["live"] is True
+        assert "開放中" in by_val["Standard"]["label"]
+        assert agent_bridge.DEFAULT_LEAGUE in by_val
+        assert by_val[agent_bridge.DEFAULT_LEAGUE]["live"] is False
+        assert "尚未開服" in by_val[agent_bridge.DEFAULT_LEAGUE]["label"]
+
+    with patch(
+        "agent_bridge._fetch_live_trade2_league_ids",
+        return_value=[agent_bridge.DEFAULT_LEAGUE, "Standard", "Hardcore"],
+    ):
+        default_lg2, options2 = asyncio.run(agent_bridge.get_live_leagues_info(force=True))
+        assert default_lg2 == agent_bridge.DEFAULT_LEAGUE
+        by_val2 = {o["value"]: o for o in options2}
+        assert by_val2[agent_bridge.DEFAULT_LEAGUE]["live"] is True
+        assert "開放中" in by_val2[agent_bridge.DEFAULT_LEAGUE]["label"]
+
+
+def test_empty_ninja_search_blocks_llm_hallucination(monkeypatch) -> None:
+    import json
+
+    monkeypatch.delenv("APP_ACCESS_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    async def fake_invoke(_profile, _name, _args):
+        return (
+            json.dumps(
+                {
+                    "league": "Conquerors of Wraeclast",
+                    "league_matched": False,
+                    "corpus_total_builds": 0,
+                    "matched_builds": 0,
+                    "returned_builds": 0,
+                }
+            ),
+            False,
+            15,
+        )
+
+    calls = {"n": 0}
+
+    def fake_create(**_kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return SimpleNamespace(
+                id="int_ninja_empty_1",
+                output_text=None,
+                steps=[
+                    SimpleNamespace(
+                        type="function_call",
+                        id="fc_ninja_1",
+                        name="poe2_ninja_search",
+                        arguments={"league": "Conquerors of Wraeclast", "preset": "sleeper"},
+                    )
+                ],
+            )
+        return SimpleNamespace(
+            id="int_ninja_empty_2",
+            output_text="推薦 3 套黑馬 BD：1. 雙手劍旋風斬...",
+            steps=[SimpleNamespace(type="model_output", content=[SimpleNamespace(type="text", text="bad")])],
+        )
+
+    fake_client = SimpleNamespace(interactions=SimpleNamespace(create=fake_create))
+    with patch("agent_bridge.invoke_mcp_tool", side_effect=fake_invoke):
+        with patch("google.genai.Client", return_value=fake_client):
+            with TestClient(app) as client:
+                res = client.post(
+                    "/api/chat",
+                    json={
+                        "session_id": "test-anti-hallucination",
+                        "message": "推薦目前賽季 Top 3 黑馬 BD",
+                        "provider": "gemini",
+                        "league": "Conquerors of Wraeclast",
+                    },
+                )
+                assert res.status_code == 200
+                ans = res.json()["answer"]
+                assert "雙手劍" not in ans
+                assert "旋風斬" not in ans
+                assert "查無" in ans
+                assert "Conquerors of Wraeclast" in ans
+                assert "Standard" in ans

@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from poe2brain.config import DEFAULT_LEAGUE, POE2_PATCH, get_pob2_paths
+from poe2brain.config import POE2_PATCH, get_pob2_paths
 
 import agent_bridge
 
@@ -142,13 +142,14 @@ async def health() -> dict[str, Any]:
     prov = agent_bridge.get_provider_status()
     core_tools = await agent_bridge.get_tool_specs("core")
     full_tools = await agent_bridge.get_tool_specs("full")
+    default_league, leagues = await agent_bridge.get_live_leagues_info()
     return {
         "ok": True,
         "patch": POE2_PATCH,
         "pob2_ready": get_pob2_paths().is_ready,
         "realm": realm,
-        "default_league": DEFAULT_LEAGUE,
-        "leagues": agent_bridge.get_available_leagues(),
+        "default_league": default_league,
+        "leagues": leagues,
         "gemini_configured": prov.gemini_configured,
         "gemini_default_model": prov.gemini_default_model,
         "openai_configured": prov.openai_configured,
