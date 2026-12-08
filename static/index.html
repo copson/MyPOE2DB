@@ -506,6 +506,141 @@
       font-size: 13px;
       min-height: 18px;
     }
+    .craft-chart-card {
+      margin-top: 12px;
+      padding: 14px;
+      border-radius: 12px;
+      border: 1px solid rgba(212, 162, 76, 0.38);
+      background: #10141c;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .craft-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .craft-title {
+      font-weight: 700;
+      font-size: 15px;
+      color: var(--gold);
+    }
+    .craft-badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      border: 1px solid var(--border);
+    }
+    .craft-badge.craft {
+      color: var(--green);
+      background: rgba(52, 211, 153, 0.12);
+      border-color: rgba(52, 211, 153, 0.45);
+    }
+    .craft-badge.buy {
+      color: #f87171;
+      background: rgba(248, 113, 113, 0.12);
+      border-color: rgba(248, 113, 113, 0.45);
+    }
+    .craft-targets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .craft-tag {
+      font-size: 12px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .craft-kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+      gap: 8px;
+    }
+    .craft-kpi {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+    }
+    .craft-kpi-lbl {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .craft-kpi-val {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text);
+      margin-top: 2px;
+    }
+    .craft-kpi-sub {
+      font-size: 11px;
+      color: var(--gold);
+      margin-top: 1px;
+    }
+    .craft-svg-wrap {
+      width: 100%;
+      overflow-x: auto;
+      background: #0b0e14;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px;
+    }
+    .craft-svg-wrap svg {
+      width: 100%;
+      min-width: 320px;
+      height: auto;
+      display: block;
+    }
+    .craft-sub-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .craft-bars {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .craft-bar-row {
+      display: grid;
+      grid-template-columns: minmax(110px, 1.3fr) 2fr auto;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .craft-bar-track {
+      height: 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .craft-bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #d4a24c, #f3c669);
+      border-radius: 999px;
+    }
+    .craft-steps {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .craft-step {
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      line-height: 1.5;
+    }
   </style>
 </head>
 <body>
@@ -666,6 +801,27 @@
           </div>
           <button id="btn-pob" class="btn primary" type="button">執行去水審計</button>
           <div id="pob-out" class="result-box">需在 Docker Space 環境編譯好 PoB2 (LuaJIT) 才可使用。</div>
+        </div>
+
+        <div class="card" style="grid-column: 1 / -1;">
+          <h3>📊 做裝成本與圖表精算（免 Key）</h3>
+          <div class="row">
+            <input id="craft-base" type="text" value="Attuned Wand" placeholder="底材名稱，例如 Attuned Wand" />
+            <input id="craft-ilvl" type="number" value="82" min="1" max="100" style="max-width:90px" title="物品等級 ilvl" />
+            <input id="craft-buy" type="number" value="1200" min="1" step="any" style="max-width:130px" placeholder="市集價(E)選填" title="市集成品參考價 (Exalted)" />
+          </div>
+          <div class="row">
+            <input id="craft-targets" type="text" value="Spell Damage, Lightning Spell Skills" placeholder="目標詞綴（逗號分隔），例如 Spell Damage, Lightning Spell Skills" />
+            <button id="btn-craft" class="btn primary" type="button">精算並繪製圖表</button>
+          </div>
+          <div class="row" style="align-items:center;justify-content:space-between">
+            <div class="chips" style="margin-bottom:0">
+              <button class="chip craft-preset" type="button" data-base="Attuned Wand" data-ilvl="82" data-buy="1200" data-targets="Spell Damage, Lightning Spell Skills">調諧法杖 T1法傷+電技</button>
+              <button class="chip craft-preset" type="button" data-base="Engraved Crossbow" data-ilvl="82" data-buy="500" data-targets="Physical Damage, Attack Speed">雕刻十字弓 物傷+攻速</button>
+            </div>
+            <label class="chk" style="min-height:36px;padding:6px 10px"><input id="craft-offline" type="checkbox" /> 使用離線參考匯率（較快）</label>
+          </div>
+          <div id="craft-out" class="result-box">輸入底材與目標詞綴後，點擊「精算並繪製圖表」。</div>
         </div>
       </div>
     </section>
@@ -1006,7 +1162,138 @@
       } catch (_) {}
     }
 
-    function appendMessage(role, htmlBody, metaLeft = "", metaRight = "", traces = [], tradeLinks = []) {
+    function fmtEx(val) {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return "-";
+      if (n >= 1000) return Math.round(n).toLocaleString("en-US") + " E";
+      if (n >= 10) return n.toFixed(1) + " E";
+      return n.toFixed(2) + " E";
+    }
+
+    function fmtPct(prob) {
+      const n = Number(prob);
+      if (!Number.isFinite(n)) return "-";
+      const pct = n * 100;
+      if (pct >= 10) return pct.toFixed(1) + "%";
+      if (pct >= 1) return pct.toFixed(2) + "%";
+      return pct.toFixed(3) + "%";
+    }
+
+    function renderCraftPlanCard(c) {
+      const tvc = c.trade_vs_craft && typeof c.trade_vs_craft === "object" ? c.trade_vs_craft : null;
+      const marketEx = tvc && Number(tvc.market_price_exalted) > 0 ? Number(tvc.market_price_exalted) : null;
+      const isBuy = tvc && tvc.recommendation === "buy";
+      const badgeHtml = tvc
+        ? `<span class="craft-badge ${isBuy ? "buy" : "craft"}">${isBuy ? "🛒 建議直接買" : "✅ 建議自己做"}</span>`
+        : "";
+      const targetsHtml = (c.target_descriptions || []).map((t) => `<span class="craft-tag">${esc(t)}</span>`).join("");
+
+      const metrics = [
+        { label: "P50 運氣正常", val: Number(c.p50_cost_exalted) || 0, color: "#60a5fa" },
+        { label: "期望值 EV", val: Number(c.expected_cost_exalted) || 0, color: "#d4a24c" },
+        { label: "P80 臉黑預算", val: Number(c.p80_cost_exalted) || 0, color: "#f59e0b" },
+        { label: "P95 極臉黑", val: Number(c.p95_cost_exalted) || 0, color: "#f87171" },
+      ];
+      const maxVal = Math.max(1, ...metrics.map((m) => m.val), marketEx || 0);
+      const barLeft = 112;
+      const barMaxW = 390;
+      let svgRows = "";
+      metrics.forEach((m, idx) => {
+        const y = 18 + idx * 32;
+        const w = Math.max(4, Math.round((m.val / maxVal) * barMaxW));
+        svgRows += `<text x="6" y="${y + 15}" fill="#9aa5b5" font-size="12">${esc(m.label)}</text>`;
+        svgRows += `<rect x="${barLeft}" y="${y + 2}" width="${barMaxW}" height="18" rx="5" fill="#171b24" />`;
+        svgRows += `<rect x="${barLeft}" y="${y + 2}" width="${w}" height="18" rx="5" fill="${m.color}" />`;
+        svgRows += `<text x="${barLeft + barMaxW + 8}" y="${y + 15}" fill="#e6eaf2" font-size="12" font-weight="bold">${esc(fmtEx(m.val))}</text>`;
+      });
+      if (marketEx) {
+        const mx = Math.min(barLeft + barMaxW, barLeft + Math.round((marketEx / maxVal) * barMaxW));
+        svgRows += `<line x1="${mx}" y1="10" x2="${mx}" y2="146" stroke="#34d399" stroke-width="2" stroke-dasharray="4 3" />`;
+        svgRows += `<text x="${Math.max(barLeft, Math.min(mx + 4, 420))}" y="12" fill="#34d399" font-size="11" font-weight="bold">市集直購 ${esc(fmtEx(marketEx))}</text>`;
+      }
+
+      const actions = Array.isArray(c.candidate_actions) ? c.candidate_actions.slice(0, 5) : [];
+      let actionsHtml = "";
+      if (actions.length) {
+        const maxActCost = Math.max(1, ...actions.map((a) => Number(a.expected_cost_to_hit_exalted) || 0));
+        actionsHtml = `<div><div class="craft-sub-title">各通貨手段命中率與單階段期望成本對比</div><div class="craft-bars">` +
+          actions.map((a) => {
+            const cost = Number(a.expected_cost_to_hit_exalted) || 0;
+            const pctW = Math.max(4, Math.min(100, Math.round((cost / maxActCost) * 100)));
+            const tries = a.expected_attempts_to_hit != null ? Number(a.expected_attempts_to_hit).toFixed(1) + " 次" : "-";
+            return `<div class="craft-bar-row"><span>${esc(a.action_label)} (${esc(fmtPct(a.hit_probability))})</span><div class="craft-bar-track"><div class="craft-bar-fill" style="width:${pctW}%"></div></div><span>${esc(fmtEx(cost))} / ${esc(tries)}</span></div>`;
+          }).join("") + `</div></div>`;
+      }
+
+      const steps = Array.isArray(c.policy_steps) ? c.policy_steps : [];
+      let stepsHtml = "";
+      if (steps.length) {
+        stepsHtml = `<div><div class="craft-sub-title">最佳決策流程與止損點</div><div class="craft-steps">` +
+          steps.map((s) => {
+            const missText = s.on_miss === "restart_base" ? "沒中重來換底材" : (s.on_miss === "continue_policy" ? "沒中繼續下一步" : esc(s.on_miss || "-"));
+            return `<div class="craft-step"><strong>Step ${esc(s.step_index)}</strong>：${esc(s.recommended_action)} · 成功率 <strong>${esc(fmtPct(s.transition_probability))}</strong> · 單次 ${esc(fmtEx(s.step_cost_exalted))}（${missText}）<br/><span style="color:var(--muted)">狀態：${esc(s.when_state)}</span></div>`;
+          }).join("") + `</div></div>`;
+      }
+
+      const divTxt = c.expected_cost_divine != null ? `≈ ${Number(c.expected_cost_divine).toFixed(2)} D` : "";
+      const rationaleHtml = tvc && tvc.rationale ? `<div style="font-size:12px;color:var(--muted)">${esc(tvc.rationale)}</div>` : "";
+      const priceSrcHtml = c.price_source ? `<span style="font-size:11px;color:var(--muted)">匯率來源：${esc(c.price_source)}</span>` : "";
+
+      return `<div class="craft-chart-card">
+        <div class="craft-head">
+          <div class="craft-title">📊 做裝成本分佈圖 · ${esc(c.base_type)} (ilvl ${esc(c.item_level || 82)}${c.league ? " · " + esc(c.league) : ""})</div>
+          ${badgeHtml}
+        </div>
+        ${targetsHtml ? `<div class="craft-targets">${targetsHtml}</div>` : ""}
+        <div class="craft-kpis">
+          <div class="craft-kpi"><div class="craft-kpi-lbl">P50 中位數</div><div class="craft-kpi-val">${esc(fmtEx(c.p50_cost_exalted))}</div></div>
+          <div class="craft-kpi"><div class="craft-kpi-lbl">期望值 EV</div><div class="craft-kpi-val">${esc(fmtEx(c.expected_cost_exalted))}</div><div class="craft-kpi-sub">${esc(divTxt)}</div></div>
+          <div class="craft-kpi"><div class="craft-kpi-lbl">P80 臉黑成本</div><div class="craft-kpi-val">${esc(fmtEx(c.p80_cost_exalted))}</div></div>
+          <div class="craft-kpi"><div class="craft-kpi-lbl">P95 極臉黑</div><div class="craft-kpi-val">${esc(fmtEx(c.p95_cost_exalted))}</div></div>
+        </div>
+        <div class="craft-svg-wrap"><svg viewBox="0 0 640 156" role="img" aria-label="做裝成本分布圖">${svgRows}</svg></div>
+        ${rationaleHtml}${actionsHtml}${stepsHtml}${priceSrcHtml}
+      </div>`;
+    }
+
+    function renderSweetspotCard(c) {
+      const bps = Array.isArray(c.breakpoints) ? c.breakpoints : [];
+      if (!bps.length) return "";
+      const maxHit = Math.max(0.0001, ...bps.map((b) => Number(b.hit_probability_pct) || 0));
+      const slotW = Math.floor(580 / bps.length);
+      const barW = Math.max(10, slotW - 8);
+      let barsSvg = "";
+      bps.forEach((b, idx) => {
+        const pct = Number(b.hit_probability_pct) || 0;
+        const h = Math.max(6, Math.round((pct / maxHit) * 105));
+        const x = 36 + idx * slotW;
+        const y = 128 - h;
+        const isOpt = Number(b.ilvl) === Number(c.optimal_ilvl);
+        const fill = isOpt ? "#34d399" : "#d4a24c";
+        barsSvg += `<rect x="${x}" y="${y}" width="${barW}" height="${h}" rx="4" fill="${fill}" />`;
+        barsSvg += `<text x="${x + barW / 2}" y="${y - 4}" text-anchor="middle" fill="#e6eaf2" font-size="10">${pct.toFixed(2)}%</text>`;
+        barsSvg += `<text x="${x + barW / 2}" y="146" text-anchor="middle" fill="${isOpt ? "#34d399" : "#9aa5b5"}" font-size="11" font-weight="${isOpt ? "bold" : "normal"}">${esc(b.ilvl)}</text>`;
+      });
+      return `<div class="craft-chart-card">
+        <div class="craft-head">
+          <div class="craft-title">🎯 最佳物品等級曲線 · ${esc(c.base_type)}（推薦 ilvl ${esc(c.optimal_ilvl)}）</div>
+          <span class="craft-badge craft">${esc(c.lever_name || "Orb")} 最佳命中 ${Number(c.optimal_hit_probability_pct || 0).toFixed(3)}%</span>
+        </div>
+        <div class="craft-svg-wrap"><svg viewBox="0 0 640 160" role="img" aria-label="物品等級命中率曲線">${barsSvg}</svg></div>
+      </div>`;
+    }
+
+    function renderCraftCharts(charts) {
+      if (!Array.isArray(charts) || !charts.length) return "";
+      return charts.map((c) => {
+        if (!c || typeof c !== "object") return "";
+        if (c.kind === "craft_plan") return renderCraftPlanCard(c);
+        if (c.kind === "craft_sweetspot") return renderSweetspotCard(c);
+        return "";
+      }).join("");
+    }
+
+    function appendMessage(role, htmlBody, metaLeft = "", metaRight = "", traces = [], tradeLinks = [], craftCharts = []) {
       const div = document.createElement("div");
       div.className = "msg " + role;
       let inner = "";
@@ -1014,6 +1301,7 @@
         inner += `<div class="msg-meta"><span>${esc(metaLeft)}</span><span>${esc(metaRight)}</span></div>`;
       }
       inner += `<div class="md">${htmlBody}</div>`;
+      inner += renderCraftCharts(craftCharts);
       const validLinks = Array.isArray(tradeLinks)
         ? tradeLinks.filter((lk) => lk && typeof lk.url === "string" && /^https?:\/\//i.test(lk.url))
         : [];
@@ -1082,7 +1370,8 @@
             modelLabel,
             `${data.elapsed_ms} ms`,
             data.traces || [],
-            data.trade_links || []
+            data.trade_links || [],
+            data.craft_charts || []
           );
         }
       } catch (err) {
@@ -1221,6 +1510,47 @@
       });
       const data = await res.json();
       $("pob-out").textContent = JSON.stringify(data, null, 2);
+    });
+
+    async function runCraftPlan() {
+      const base = $("craft-base").value.trim();
+      const targets = $("craft-targets").value.split(/[,，\n]/).map((s) => s.trim()).filter(Boolean);
+      if (!base || !targets.length) return;
+      const buyRaw = Number($("craft-buy").value);
+      $("craft-out").textContent = "正在以 PoB2/poe2brain MDP 求解做裝成本與圖表…";
+      try {
+        const res = await apiFetch("/api/tools/craft-plan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            base,
+            target: targets,
+            ilvl: Number($("craft-ilvl").value) || 82,
+            buy_exalted: buyRaw > 0 ? buyRaw : null,
+            league: $("cfg-league").value || null,
+            offline_prices: $("craft-offline").checked,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok || !data.chart) {
+          $("craft-out").textContent = JSON.stringify(data.data || data, null, 2);
+          return;
+        }
+        $("craft-out").innerHTML = renderCraftCharts([data.chart]);
+      } catch (err) {
+        $("craft-out").textContent = `計算失敗：${err.message}`;
+      }
+    }
+
+    $("btn-craft").addEventListener("click", runCraftPlan);
+    document.querySelectorAll(".craft-preset").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        $("craft-base").value = btn.dataset.base || "Attuned Wand";
+        $("craft-ilvl").value = btn.dataset.ilvl || "82";
+        $("craft-buy").value = btn.dataset.buy || "";
+        $("craft-targets").value = btn.dataset.targets || "";
+        runCraftPlan();
+      });
     });
 
     refreshHealth();

@@ -99,8 +99,9 @@ SYSTEM_INSTRUCTION = """你是「PoE2Brain 繁中平板助手」，專門服務�
    - 閃電法術技能等級 → `Lightning Spell Skills`
    - 法術傷害 → `Spell Damage`
 4. **做裝期望成本與「自己做 vs 直接買」問題**：
-   - 使用 `poe2_craft_plan` 精算期望成本（`expected_cost_exalted` / `expected_cost_divine`）、`p50_cost_exalted`、`p80_cost_exalted`、`p95_cost_exalted` 與推薦步驟（`policy_steps`）。
+   - 使用 `poe2_craft_plan` 精算期望成本（`expected_cost_exalted` / `expected_cost_divine`）、`p50_cost_exalted`、`p80_cost_exalted`、`p95_cost_exalted` 與推薦步驟（`policy_steps`）。系統會自動在回答下方繪製**做裝成本與成功率視覺圖表卡片**。
    - `poe2_craft_plan` 可直接傳入底材英文名（如 `base="Attuned Wand"`）與目標詞綴關鍵字陣列（如 `target=["Spell Damage", "Lightning Spell Skills"]`、`ilvl=82`、`buy_exalted=1200`）；若不確定名稱可先用 `poe2_search_knowledge`（或完整工具集下的 `poe2_inspect_base`）確認。
+   - 針對半成品裝備下一步該點哪顆通貨或何時止損，可使用 `poe2_craft_next`；查詢目標詞綴的最佳物品等級（避免無用詞綴稀釋機率）可使用 `poe2_craft_sweetspot`（系統亦會自動繪製 ilvl 機率圖表）。
    - 若即時通貨匯率查詢在雲端環境受限，可補傳 `offline_prices=True` 重跑一次，並說明使用的是參考離線通貨價格；最後對比使用者提供的市集成品價格，給出明確結論與風險提示。
 5. **PoB2 分享碼 / 角色分析與雙 BD 比對**：
    - 收到單一 PoB2 碼、`pobb.in` 或 `poe.ninja` 連結時，先用 `poe2_pob_load` 載入槽位（若系統已無損預載至 `slot="main"` 則勿重複載入），再呼叫 `poe2_pob_audit`（預設可帶 `lang="zh"`）或 `poe2_pob_stats` / `poe2_pob_supports` 分析，並將結果翻成流暢的繁體中文。
@@ -415,6 +416,8 @@ _CORE_EXTRA_TOOLS: tuple[str, ...] = (
     "poe2_pob_suggest_nodes",
     "poe2_pob_compare",
     "poe2_pob_stats",
+    "poe2_craft_next",
+    "poe2_craft_sweetspot",
 )
 
 
@@ -992,6 +995,119 @@ def _finalize_trade_links(collected: list[dict[str, Any]]) -> list[dict[str, Any
     return ordered
 
 
+def _build_craft_chart_payload(tool_name: str, data: dict[str, Any]) -> dict[str, Any] | None:
+    """Extract compact, chart-ready payload from crafting tools."""
+    if tool_name == "poe2_craft_plan" and data.get("expected_cost_exalted") is not None:
+        raw_actions = data.get("candidate_actions") or []
+        actions: list[dict[str, Any]] = []
+        for act in raw_actions:
+            if not isinstance(act, dict):
+                continue
+            actions.append(
+                {
+                    "action_label": str(act.get("action_label") or act.get("lever_id") or ""),
+                    "step_cost_exalted": act.get("step_cost_exalted"),
+                    "hit_probability": act.get("hit_probability"),
+                    "expected_attempts_to_hit": act.get("expected_attempts_to_hit"),
+                    "expected_cost_to_hit_exalted": act.get("expected_cost_to_hit_exalted"),
+                    "cost_63_ex": act.get("cost_63_ex"),
+                    "cost_80_ex": act.get("cost_80_ex"),
+                    "cost_90_ex": act.get("cost_90_ex"),
+                }
+            )
+        actions.sort(
+            key=lambda a: (
+                float(a["expected_cost_to_hit_exalted"])
+                if a.get("expected_cost_to_hit_exalted") is not None
+                else float("inf")
+            )
+        )
+        actions = actions[:6]
+
+        raw_steps = data.get("policy_steps") or []
+        steps: list[dict[str, Any]] = []
+        for st in raw_steps[:8]:
+            if not isinstance(st, dict):
+                continue
+            steps.append(
+                {
+                    "step_index": st.get("step_index"),
+                    "when_state": str(st.get("when_state") or ""),
+                    "recommended_action": str(st.get("recommended_action") or ""),
+                    "step_cost_exalted": st.get("step_cost_exalted"),
+                    "transition_probability": st.get("transition_probability"),
+                    "on_miss": str(st.get("on_miss") or ""),
+                }
+            )
+
+        return {
+            "kind": "craft_plan",
+            "base_type": str(data.get("base_type") or ""),
+            "item_level": data.get("item_level"),
+            "league": str(data.get("league") or ""),
+            "target_descriptions": list(data.get("target_descriptions") or []),
+            "expected_cost_exalted": data.get("expected_cost_exalted"),
+            "expected_cost_divine": data.get("expected_cost_divine"),
+            "p50_cost_exalted": data.get("p50_cost_exalted"),
+            "p80_cost_exalted": data.get("p80_cost_exalted"),
+            "p95_cost_exalted": data.get("p95_cost_exalted"),
+            "success_probability_per_base": data.get("success_probability_per_base"),
+            "trade_vs_craft": data.get("trade_vs_craft")
+            if isinstance(data.get("trade_vs_craft"), dict)
+            else None,
+            "candidate_actions": actions,
+            "policy_steps": steps,
+            "price_source": str(data.get("price_source") or ""),
+        }
+
+    if tool_name == "poe2_craft_sweetspot":
+        bps = data.get("breakpoints")
+        if isinstance(bps, list) and bps:
+            return {
+                "kind": "craft_sweetspot",
+                "base_type": str(data.get("base_type") or ""),
+                "lever_name": str(data.get("lever_name") or ""),
+                "target_descriptions": list(data.get("target_descriptions") or []),
+                "unlock_ilvl": data.get("unlock_ilvl"),
+                "optimal_ilvl": data.get("optimal_ilvl"),
+                "optimal_hit_probability_pct": data.get("optimal_hit_probability_pct"),
+                "optimal_expected_attempts": data.get("optimal_expected_attempts"),
+                "breakpoints": [
+                    {
+                        "ilvl": b.get("ilvl"),
+                        "hit_probability_pct": b.get("hit_probability_pct"),
+                        "expected_attempts": b.get("expected_attempts"),
+                        "newly_unlocked_dilution_weight": b.get(
+                            "newly_unlocked_dilution_weight", 0
+                        ),
+                    }
+                    for b in bps[:16]
+                    if isinstance(b, dict)
+                ],
+                "dilution_traps_avoided": list(data.get("dilution_traps_avoided") or [])[:6],
+            }
+
+    return None
+
+
+def _collect_craft_charts(
+    tool_name: str,
+    out_text: str,
+    is_err: bool,
+    collected: list[dict[str, Any]],
+) -> None:
+    if is_err or tool_name not in ("poe2_craft_plan", "poe2_craft_sweetspot"):
+        return
+    if len(collected) >= 3:
+        return
+    data = _safe_json_loads(out_text)
+    if not isinstance(data, dict):
+        return
+    payload = _build_craft_chart_payload(tool_name, data)
+    if payload is not None:
+        collected.append(payload)
+
+
 def _build_gemini_client(api_key: str) -> Any:
     from google import genai
     from google.genai import types
@@ -1016,7 +1132,7 @@ async def _run_gemini_chat(
     profile: str,
     selected_league: str,
     raw_user_message: str,
-) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], str, str | None]:
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], str, str | None]:
     client = _build_gemini_client(api_key)
     specs = await get_tool_specs(profile)
     specs_by_name = {s["name"]: s for s in specs}
@@ -1026,6 +1142,7 @@ async def _run_gemini_chat(
 
     traces: list[dict[str, Any]] = []
     trade_links: list[dict[str, Any]] = []
+    craft_charts: list[dict[str, Any]] = []
     last_transient_err: Exception | None = None
 
     for idx, candidate_model in enumerate(candidates):
@@ -1082,6 +1199,7 @@ async def _run_gemini_chat(
                     _extract_gemini_text(interaction),
                     traces,
                     _finalize_trade_links(trade_links),
+                    craft_charts,
                     candidate_model,
                     fallback_from,
                 )
@@ -1101,6 +1219,7 @@ async def _run_gemini_chat(
                 out_text, is_err, elapsed_ms = await invoke_mcp_tool(profile, fc_name, fc_args)
                 out_text = _prefer_browser_trade_url(fc_name, out_text, is_err)
                 _collect_trade_links(fc_name, out_text, is_err, trade_links)
+                _collect_craft_charts(fc_name, out_text, is_err, craft_charts)
                 traces.append(
                     {
                         "tool": fc_name,
@@ -1130,6 +1249,7 @@ async def _run_gemini_chat(
             "工具呼叫已達單輪上限，請把問題拆小一點再試一次。",
             traces,
             _finalize_trade_links(trade_links),
+            craft_charts,
             candidate_model,
             fallback_from,
         )
@@ -1147,7 +1267,7 @@ async def _run_openai_chat(
     profile: str,
     selected_league: str,
     raw_user_message: str,
-) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     from openai import OpenAI
 
     client = OpenAI(api_key=api_key, base_url=base_url)
@@ -1161,6 +1281,7 @@ async def _run_openai_chat(
     messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_INSTRUCTION}, *history]
     traces: list[dict[str, Any]] = []
     trade_links: list[dict[str, Any]] = []
+    craft_charts: list[dict[str, Any]] = []
 
     for _ in range(MAX_TOOL_ROUNDS):
         resp = await asyncio.to_thread(
@@ -1176,7 +1297,7 @@ async def _run_openai_chat(
             reply_text = (msg.content or "").strip() or "（模型未回傳文字內容，請重試。）"
             history.append({"role": "assistant", "content": reply_text})
             session["openai_messages"] = history[-MAX_OPENAI_HISTORY:]
-            return reply_text, traces, _finalize_trade_links(trade_links)
+            return reply_text, traces, _finalize_trade_links(trade_links), craft_charts
 
         assistant_msg: dict[str, Any] = {
             "role": "assistant",
@@ -1212,6 +1333,7 @@ async def _run_openai_chat(
             out_text, is_err, elapsed_ms = await invoke_mcp_tool(profile, tc_name, tc_args)
             out_text = _prefer_browser_trade_url(tc_name, out_text, is_err)
             _collect_trade_links(tc_name, out_text, is_err, trade_links)
+            _collect_craft_charts(tc_name, out_text, is_err, craft_charts)
             traces.append(
                 {
                     "tool": tc_name,
@@ -1226,7 +1348,12 @@ async def _run_openai_chat(
             history.append(tool_msg)
 
     session["openai_messages"] = history[-MAX_OPENAI_HISTORY:]
-    return "工具呼叫已達單輪上限，請把問題拆小一點再試一次。", traces, _finalize_trade_links(trade_links)
+    return (
+        "工具呼叫已達單輪上限，請把問題拆小一點再試一次。",
+        traces,
+        _finalize_trade_links(trade_links),
+        craft_charts,
+    )
 
 
 _POB_XML_RE = re.compile(r"<PathOfBuilding\b[\s\S]*?</PathOfBuilding>")
@@ -1462,7 +1589,7 @@ async def chat(
 
     fallback_from: str | None = None
     if chosen_provider == "gemini":
-        answer, traces, trade_links, resolved_model, fallback_from = await _run_gemini_chat(
+        answer, traces, trade_links, craft_charts, resolved_model, fallback_from = await _run_gemini_chat(
             session_id=session_id,
             message=llm_message,
             api_key=resolved_key,
@@ -1472,7 +1599,7 @@ async def chat(
             raw_user_message=message,
         )
     else:
-        answer, traces, trade_links = await _run_openai_chat(
+        answer, traces, trade_links, craft_charts = await _run_openai_chat(
             session_id=session_id,
             message=llm_message,
             api_key=resolved_key,
@@ -1492,6 +1619,7 @@ async def chat(
         "league": selected_league,
         "answer": answer,
         "trade_links": trade_links,
+        "craft_charts": craft_charts,
         "traces": all_traces,
         "elapsed_ms": int((time.perf_counter() - start) * 1000),
     }
@@ -1614,6 +1742,51 @@ async def direct_waystone_regex(
             }
         return {"ok": not is_err, "data": data}
 
+
+async def direct_craft_plan(
+    base: str,
+    target: list[str],
+    ilvl: int = 82,
+    buy_exalted: float | None = None,
+    league: str | None = None,
+    offline_prices: bool = False,
+) -> dict[str, Any]:
+    """Zero-API-key crafting cost & chart planner via poe2_craft_plan (with offline price fallback)."""
+    base_clean = base.strip()
+    if _CJK_RE.search(base_clean):
+        base_clean = _normalize_direct_zh(base_clean) or to_simplified(base_clean)
+
+    cleaned_targets: list[str] = []
+    for t in target:
+        ts = str(t).strip()
+        if not ts:
+            continue
+        if _CJK_RE.search(ts):
+            ts = _normalize_direct_zh(ts) or to_simplified(ts)
+        cleaned_targets.append(ts)
+
+    args: dict[str, Any] = {
+        "base": base_clean,
+        "target": cleaned_targets,
+        "ilvl": ilvl,
+        "league": normalize_league_name(league),
+        "offline_prices": bool(offline_prices),
+    }
+    if buy_exalted is not None and buy_exalted > 0:
+        args["buy_exalted"] = float(buy_exalted)
+
+    raw, is_err, _ = await invoke_mcp_tool("core", "poe2_craft_plan", args)
+    data = _safe_json_loads(raw)
+
+    if (is_err or (isinstance(data, dict) and data.get("error"))) and not offline_prices:
+        args["offline_prices"] = True
+        raw, is_err, _ = await invoke_mcp_tool("core", "poe2_craft_plan", args)
+        data = _safe_json_loads(raw)
+
+    ok = (not is_err) and isinstance(data, dict) and not data.get("error")
+    chart = _build_craft_chart_payload("poe2_craft_plan", data) if ok else None
+    return {"ok": ok, "data": data, "chart": chart}
+
     legacy_args: dict[str, Any] = {"archetypes": archetypes or ["ci"]}
     if avoid_keywords:
         legacy_args["avoid_keywords"] = [to_simplified(x) for x in avoid_keywords]
@@ -1623,6 +1796,51 @@ async def direct_waystone_regex(
     raw, is_err, _ = await invoke_mcp_tool("core", "poe2_waystone_regex", legacy_args)
     data = _safe_json_loads(raw)
     return {"ok": not is_err, "data": data}
+
+
+async def direct_craft_plan(
+    base: str,
+    target: list[str],
+    ilvl: int = 82,
+    buy_exalted: float | None = None,
+    league: str | None = None,
+    offline_prices: bool = False,
+) -> dict[str, Any]:
+    """Zero-API-key crafting cost & chart planner via poe2_craft_plan (with offline price fallback)."""
+    base_clean = base.strip()
+    if _CJK_RE.search(base_clean):
+        base_clean = _normalize_direct_zh(base_clean) or to_simplified(base_clean)
+
+    cleaned_targets: list[str] = []
+    for t in target:
+        ts = str(t).strip()
+        if not ts:
+            continue
+        if _CJK_RE.search(ts):
+            ts = _normalize_direct_zh(ts) or to_simplified(ts)
+        cleaned_targets.append(ts)
+
+    args: dict[str, Any] = {
+        "base": base_clean,
+        "target": cleaned_targets,
+        "ilvl": ilvl,
+        "league": normalize_league_name(league),
+        "offline_prices": bool(offline_prices),
+    }
+    if buy_exalted is not None and buy_exalted > 0:
+        args["buy_exalted"] = float(buy_exalted)
+
+    raw, is_err, _ = await invoke_mcp_tool("core", "poe2_craft_plan", args)
+    data = _safe_json_loads(raw)
+
+    if (is_err or (isinstance(data, dict) and data.get("error"))) and not offline_prices:
+        args["offline_prices"] = True
+        raw, is_err, _ = await invoke_mcp_tool("core", "poe2_craft_plan", args)
+        data = _safe_json_loads(raw)
+
+    ok = (not is_err) and isinstance(data, dict) and not data.get("error")
+    chart = _build_craft_chart_payload("poe2_craft_plan", data) if ok else None
+    return {"ok": ok, "data": data, "chart": chart}
 
 
 async def direct_pob_audit(
@@ -1667,6 +1885,51 @@ async def direct_inspect_base(name: str, ilvl: int = 82) -> dict[str, Any]:
                 if isinstance(data2, dict) and data2.get("found") is not False:
                     return {"ok": not is_err2, "data": data2}
     return {"ok": not is_err, "data": data}
+
+
+async def direct_craft_plan(
+    base: str,
+    target: list[str],
+    ilvl: int = 82,
+    buy_exalted: float | None = None,
+    league: str | None = None,
+    offline_prices: bool = False,
+) -> dict[str, Any]:
+    """Zero-API-key crafting cost & chart planner via poe2_craft_plan (with offline price fallback)."""
+    base_clean = base.strip()
+    if _CJK_RE.search(base_clean):
+        base_clean = _normalize_direct_zh(base_clean) or to_simplified(base_clean)
+
+    cleaned_targets: list[str] = []
+    for t in target:
+        ts = str(t).strip()
+        if not ts:
+            continue
+        if _CJK_RE.search(ts):
+            ts = _normalize_direct_zh(ts) or to_simplified(ts)
+        cleaned_targets.append(ts)
+
+    args: dict[str, Any] = {
+        "base": base_clean,
+        "target": cleaned_targets,
+        "ilvl": ilvl,
+        "league": normalize_league_name(league),
+        "offline_prices": bool(offline_prices),
+    }
+    if buy_exalted is not None and buy_exalted > 0:
+        args["buy_exalted"] = float(buy_exalted)
+
+    raw, is_err, _ = await invoke_mcp_tool("core", "poe2_craft_plan", args)
+    data = _safe_json_loads(raw)
+
+    if (is_err or (isinstance(data, dict) and data.get("error"))) and not offline_prices:
+        args["offline_prices"] = True
+        raw, is_err, _ = await invoke_mcp_tool("core", "poe2_craft_plan", args)
+        data = _safe_json_loads(raw)
+
+    ok = (not is_err) and isinstance(data, dict) and not data.get("error")
+    chart = _build_craft_chart_payload("poe2_craft_plan", data) if ok else None
+    return {"ok": ok, "data": data, "chart": chart}
 
 
 _UPDATE_STATUS_TTL_SEC = 900.0

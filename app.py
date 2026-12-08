@@ -115,6 +115,15 @@ class BaseInspectRequest(BaseModel):
     ilvl: int = Field(default=82, ge=1, le=100)
 
 
+class CraftPlanRequest(BaseModel):
+    base: str = Field(..., min_length=1, max_length=120)
+    target: list[str] = Field(..., min_length=1, max_length=6)
+    ilvl: int = Field(default=82, ge=1, le=100)
+    buy_exalted: float | None = Field(default=None, gt=0)
+    league: str | None = None
+    offline_prices: bool = False
+
+
 class AuthVerifyRequest(BaseModel):
     access_key: str = Field(default="", max_length=256)
 
@@ -215,6 +224,18 @@ async def tools_pob_audit(req: PobAuditRequest) -> dict[str, Any]:
 @app.post("/api/tools/base")
 async def tools_base(req: BaseInspectRequest) -> dict[str, Any]:
     return await agent_bridge.direct_inspect_base(req.name, ilvl=req.ilvl)
+
+
+@app.post("/api/tools/craft-plan")
+async def tools_craft_plan(req: CraftPlanRequest) -> dict[str, Any]:
+    return await agent_bridge.direct_craft_plan(
+        base=req.base,
+        target=req.target,
+        ilvl=req.ilvl,
+        buy_exalted=req.buy_exalted,
+        league=req.league,
+        offline_prices=req.offline_prices,
+    )
 
 
 @app.get("/api/update-status")

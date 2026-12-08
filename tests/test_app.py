@@ -779,3 +779,88 @@ def test_pob_slots_isolated_per_session(monkeypatch) -> None:
     assert bob_calls[2]["name"] == "poe2_pob_compare"
     assert bob_calls[2]["args"]["slot_a"] == bob_main
     assert bob_calls[2]["args"]["slot_b"] == bob_ref
+
+
+def test_craft_charts_in_chat_and_direct_toolbox(monkeypatch) -> None:
+    monkeypatch.delenv("APP_ACCESS_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    core_names = {t["name"] for t in asyncio.run(agent_bridge.get_tool_specs("core"))}
+    assert "poe2_craft_next" in core_names
+    assert "poe2_craft_sweetspot" in core_names
+
+    with TestClient(app) as client:
+        home = client.get("/")
+        assert home.status_code == 200
+        assert 'id="btn-craft"' in home.text
+        assert "renderCraftCharts" in home.text
+
+        # Real in-process craft planner calculation (offline prices)
+        res_direct = client.post(
+            "/api/tools/craft-plan",
+            json={
+                "base": "Attuned Wand",
+                "target": ["Spell Damage", "Lightning Spell Skills"],
+                "ilvl": 82,
+                "buy_exalted": 1200,
+                "offline_prices": True,
+            },
+        )
+        assert res_direct.status_code == 200
+        body = res_direct.json()
+        assert body["ok"] is True
+        chart = body["chart"]
+        assert chart["kind"] == "craft_plan"
+        assert chart["p50_cost_exalted"] > 0
+        assert chart["p80_cost_exalted"] >= chart["p50_cost_exalted"]
+        assert chart["trade_vs_craft"]["recommendation"] == "buy"
+        assert len(chart["policy_steps"]) >= 1
+        assert len(chart["candidate_actions"]) >= 1
+
+    # Verify chat also attaches craft_charts automatically when LLM calls poe2_craft_plan
+    calls = {"n": 0}
+
+    def fake_create(**_kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return SimpleNamespace(
+                id="int_craft_1",
+                output_text=None,
+                steps=[
+                    SimpleNamespace(
+                        type="function_call",
+                        id="fc_craft_1",
+                        name="poe2_craft_plan",
+                        arguments={
+                            "base": "Attuned Wand",
+                            "target": ["Spell Damage", "Lightning Spell Skills"],
+                            "ilvl": 82,
+                            "buy_exalted": 1200,
+                            "offline_prices": True,
+                        },
+                    )
+                ],
+            )
+        return SimpleNamespace(
+            id="int_craft_2",
+            output_text="精算完成：建議直接從市集購買。",
+            steps=[SimpleNamespace(type="model_output", content=[SimpleNamespace(type="text", text="done")])],
+        )
+
+    fake_client = SimpleNamespace(interactions=SimpleNamespace(create=fake_create))
+    with patch("google.genai.Client", return_value=fake_client):
+        with TestClient(app) as client:
+            res_chat = client.post(
+                "/api/chat",
+                json={
+                    "session_id": "test-craft-chart-1",
+                    "message": "82 級調諧法杖做 T1 法傷 + 閃電法術技能等級成本多少？",
+                    "provider": "gemini",
+                },
+            )
+            assert res_chat.status_code == 200
+            chat_data = res_chat.json()
+            assert len(chat_data["craft_charts"]) == 1
+            assert chat_data["craft_charts"][0]["kind"] == "craft_plan"
+            assert chat_data["craft_charts"][0]["base_type"] == "Attuned Wand"
