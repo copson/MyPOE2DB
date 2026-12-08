@@ -47,7 +47,7 @@ def test_http_endpoints_and_traditional_chinese_direct_tools() -> None:
     with TestClient(app) as client:
         res_home = client.get("/")
         assert res_home.status_code == 200
-        assert "PoE2Brain 0.5.5 平板工作台" in res_home.text
+        assert "PoE2Brain 繁中平板工作台" in res_home.text
         assert 'id="cfg-league"' in res_home.text
         assert 'target="_blank"' in res_home.text
 
@@ -55,7 +55,7 @@ def test_http_endpoints_and_traditional_chinese_direct_tools() -> None:
         assert res_health.status_code == 200
         health = res_health.json()
         assert health["ok"] is True
-        assert health["patch"] == "0.5.5"
+        assert health["patch"] == agent_bridge.POE2_PATCH
         assert isinstance(health.get("default_league"), str) and health["default_league"]
         assert isinstance(health.get("leagues"), list) and len(health["leagues"]) >= 4
         assert health["tool_counts"]["core"] >= 21

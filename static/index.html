@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>PoE2Brain 0.5.5 平板工作台</title>
+  <title>PoE2Brain 繁中平板工作台</title>
   <style>
     :root {
       --bg: #0d0f14;
@@ -646,9 +646,9 @@
 <body>
   <header class="topbar">
     <div class="topbar-row">
-      <div class="brand">🧠 PoE2Brain 0.5.5 平板工作台</div>
+      <div id="brand-title" class="brand">🧠 PoE2Brain 繁中平板工作台</div>
       <div class="badges">
-        <span id="badge-patch" class="pill">Patch 0.5.5</span>
+        <span id="badge-patch" class="pill">Patch 讀取中…</span>
         <select id="cfg-league" class="league-select" aria-label="選擇賽季" title="目前市集與通貨查詢賽季">
           <option value="Forbidden Rites">Forbidden Rites（當前賽季普通）</option>
           <option value="HC Forbidden Rites">HC Forbidden Rites（當前賽季專家）</option>
@@ -724,18 +724,18 @@
   <main>
     <section id="panel-chat" class="tab-panel active">
       <div class="chips">
-        <button class="chip" type="button" data-prompt="我想拿 82 級「調諧法杖（Attuned Wand）」做 T1 法傷 + 閃電法術技能等級，市集成品賣 1200 崇高，幫我算 PoE2 0.5.5 精確期望成本和 p80 臉黑成本，告訴我該自己做還是直接買。">🪄 82 級調諧法杖做裝期望 / p80</button>
-        <button class="chip" type="button" data-prompt="PoE2 0.5.5 的能量護盾、被動格擋上限、偏斜減傷機制跟流放 1 有什麼不同？">🛡️ 能量護盾・格擋上限・偏斜</button>
-        <button class="chip" type="button" data-prompt="幫我找 0.5.5 冷門、不用時空衣、去水傷害高且移速快的 Top 3 黑馬 BD">🐎 0.5.5 冷門高移速黑馬 BD</button>
+        <button class="chip" type="button" data-prompt="我想拿 82 級「調諧法杖（Attuned Wand）」做 T1 法傷 + 閃電法術技能等級，市集成品賣 1200 崇高，幫我算目前版本精確期望成本和 p80 臉黑成本，告訴我該自己做還是直接買。">🪄 82 級調諧法杖做裝期望 / p80</button>
+        <button class="chip" type="button" data-prompt="PoE2 目前版本的能量護盾、被動格擋上限、偏斜減傷機制跟流放 1 有什麼不同？">🛡️ 能量護盾・格擋上限・偏斜</button>
+        <button class="chip" type="button" data-prompt="幫我找當前賽季冷門、不用時空衣、去水傷害高且移速快的 Top 3 黑馬 BD">🐎 當前賽季冷門高移速黑馬 BD</button>
         <button class="chip" type="button" data-prompt="幫我產生 CI 能量護盾專用的 50 字以內異界引路石防翻車正則，並列出對應詞綴復活次數。">🗺️ CI 50 字引路石正則</button>
         <button class="chip" type="button" data-prompt="幫我查目前賽季，5E 以內、適合 93 等的高 DPS 十字弓，列 5 把真實裝備並附上官方市集連結。">🏹 5E 查即時市集十字弓</button>
       </div>
 
       <div id="chat-list" class="chat-list">
         <div class="msg assistant">
-          <div class="msg-meta"><span>PoE2Brain 0.5.5 助手</span><span>繁體中文已啟用</span></div>
+          <div class="msg-meta"><span>PoE2Brain 助手</span><span>繁體中文已啟用</span></div>
           <div class="md">
-            歡迎使用平板工作台！支援<strong>繁體中文提問</strong>、<strong>82 級做裝期望值 / p80 精算</strong>、<strong>0.5.5 真值規則查詢</strong>與<strong>無頭 PoB2 去水審計</strong>。<br/>
+            歡迎使用平板工作台！支援<strong>繁體中文提問</strong>、<strong>82 級做裝期望值 / p80 精算</strong>、<strong>真值規則查詢</strong>與<strong>無頭 PoB2 去水審計</strong>。<br/>
             點上方範例問題即可開始，或切換到「🧰 免 API Key 工具箱」直接免金鑰查詢。
           </div>
         </div>
@@ -755,7 +755,7 @@
     <section id="panel-tools" class="tab-panel">
       <div class="tool-grid">
         <div class="card">
-          <h3>🔍 繁中查 0.5.5 機制與知識（免 Key）</h3>
+          <h3>🔍 繁中查機制與知識（免 Key）</h3>
           <div class="row">
             <input id="kw-input" type="text" placeholder="輸入繁中或英文：能量護盾、格擋上限、輔助寶石、昇華…" />
             <button id="btn-kw" class="btn primary" type="button">查詢</button>
@@ -845,6 +845,7 @@
     const $ = (id) => document.getElementById(id);
     const accessStorageKey = "poe2_access_key";
     let lastRegex = "";
+    let currentPatch = "";
 
     function openAuthModal(errMsg = "") {
       $("auth-err").textContent = errMsg;
@@ -1059,7 +1060,12 @@
       try {
         const res = await fetch("/api/health");
         const data = await res.json();
-        $("badge-patch").textContent = `Patch ${data.patch}`;
+        currentPatch = data.patch || "";
+        $("badge-patch").textContent = currentPatch ? `Patch ${currentPatch}` : "Patch";
+        if (currentPatch) {
+          document.title = `PoE2Brain ${currentPatch} 繁中平板工作台`;
+          $("brand-title").textContent = `🧠 PoE2Brain ${currentPatch} 平板工作台`;
+        }
         const pobEl = $("badge-pob");
         pobEl.textContent = data.pob2_ready ? "PoB2 LuaJIT 就緒" : "PoB2 未編譯";
         pobEl.className = "pill " + (data.pob2_ready ? "ok" : "warn");
@@ -1425,7 +1431,7 @@
       const records = data.records || [];
       const web = data.web_lookup && data.web_lookup.ok ? data.web_lookup : null;
       if (!facts.length && !records.length && !web) {
-        $("kw-out").textContent = `查無符合「${query}」的 0.5.5 條目（建議改試英文原名或貼 poe2db.tw 網址）。`;
+        $("kw-out").textContent = `查無符合「${query}」的 ${currentPatch || "目前版本"} 條目（建議改試英文原名或貼 poe2db.tw 網址）。`;
         return;
       }
       let html = "";
@@ -1436,7 +1442,7 @@
         html += `</div>`;
       }
       facts.forEach((f) => {
-        html += `<div class="fact-card"><strong>[0.5.5 規則] ${esc(f.title)}</strong><br/>${esc(f.poe2_live_rule)}<div class="trap">⚠️ PoE1/舊版陷阱：${esc(f.poe1_trap)}</div></div>`;
+        html += `<div class="fact-card"><strong>[${esc(currentPatch || "規則")}] ${esc(f.title)}</strong><br/>${esc(f.poe2_live_rule)}<div class="trap">⚠️ PoE1/舊版陷阱：${esc(f.poe1_trap)}</div></div>`;
       });
       records.slice(0, 6).forEach((r) => {
         html += `<div class="fact-card"><strong>[${esc(r.kind)}] ${esc(r.title)}</strong><br/>${esc(r.summary)}</div>`;

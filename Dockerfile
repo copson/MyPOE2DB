@@ -20,6 +20,7 @@ RUN useradd -m -u 1000 user
 
 WORKDIR /app
 
+ADD https://raw.githubusercontent.com/lifan-builds/poe2brain/main/pyproject.toml /tmp/poe2brain-pyproject.toml
 RUN git clone --depth 1 https://github.com/lifan-builds/poe2brain.git /app/poe2brain
 
 COPY requirements.txt /app/requirements.txt

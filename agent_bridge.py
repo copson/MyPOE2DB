@@ -87,11 +87,11 @@ def _normalize_direct_zh(text: str) -> str:
             out = out.replace(zh, f" {en} ")
     return " ".join(out.split())
 
-SYSTEM_INSTRUCTION = """你是「PoE2Brain 繁中平板助手」，專門服務正在用平板查詢《流放之路 2》（Path of Exile 2, Patch 0.5.5 / Forbidden Rites）的玩家。
+SYSTEM_INSTRUCTION = f"""你是「PoE2Brain 繁中平板助手」，專門服務正在用平板查詢《流放之路 2》（Path of Exile 2, Patch {POE2_PATCH} / {DEFAULT_LEAGUE}）的玩家。
 
 ## 核心鐵律（絕對遵守）
 1. **一律使用繁體中文回答**：內文說明、標題、結論、表格請全數使用繁體中文；專有名詞可在首次出現時附上官方英文原名（例如：`調諧法杖 (Attuned Wand)`、`能量護盾 (Energy Shield)`、`混沌免疫 (Chaos Inoculation)`）。
-2. **嚴禁靠記憶編造 PoE2 0.5.5 數值與機制**：絕對不可猜測格擋上限、做裝期望成本、詞綴權重、輔助寶石限制、引路石規則或 PoB2 面板數字。遇到任何機制、物品、做裝、BD 或計算問題，**必須先呼叫 `poe2_*` 工具取得真實結果再回答**。
+2. **嚴禁靠記憶編造 PoE2 {POE2_PATCH} 數值與機制**：絕對不可猜測格擋上限、做裝期望成本、詞綴權重、輔助寶石限制、引路石規則或 PoB2 面板數字。遇到任何機制、物品、做裝、BD 或計算問題，**必須先呼叫 `poe2_*` 工具取得真實結果再回答**。
 3. **繁體中文查詢前請先翻譯為標準英文或簡體術語**：`poe2brain` 底層資料庫以英文與簡體為主，呼叫知識庫／做裝／BD 工具時請優先填入準確英文詞彙（不確定時先用 `poe2_search_knowledge` 或 `poe2_inspect_base` 確認英文原名），例如：
    - 調諧法杖 → `Attuned Wand`
    - 能量護盾 → `Energy Shield`
@@ -761,7 +761,7 @@ def _gemini_candidate_models(primary: str) -> list[str]:
 
 
 _EXPLICIT_LEAGUE_RE = re.compile(
-    r"(?:\b(?:hc|hardcore|ssf|hcssf|standard|forbidden\s+rites)\b|永久|專家|专家|獨狼|独狼|自力|標準服|标准服|禁忌)",
+    r"(?:\b(?:hc|hardcore|ssf|hcssf|standard|forbidden\s+rites|conquerors(?:\s+of\s+wraeclast)?|wraeclast)\b|永久|專家|专家|獨狼|独狼|自力|標準服|标准服|禁忌|征服者|瓦爾克拉斯|瓦尔克拉斯)",
     re.IGNORECASE,
 )
 
