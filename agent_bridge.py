@@ -29,6 +29,8 @@ MAX_TOOL_ROUNDS = 8
 MAX_TOOL_OUTPUT_CHARS = 24_000
 MAX_SESSIONS = 50
 MAX_OPENAI_HISTORY = 24
+MCP_TOOL_TIMEOUT_SEC = 45.0
+LLM_HTTP_TIMEOUT_MS = 45_000
 DEFAULT_GEMINI_FALLBACK_MODELS: tuple[str, ...] = (
     "gemini-3.8-flash",
     "gemini-3.5-flash-lite",
@@ -605,13 +607,19 @@ async def invoke_mcp_tool(
         try:
             exec_prof = "full" if (prof == "full" or name in _CORE_EXTRA_TOOLS) else "core"
             server = get_mcp_server(profile=exec_prof)
-            raw = await server.call_tool(name, args)
+            raw = await asyncio.wait_for(
+                server.call_tool(name, args),
+                timeout=MCP_TOOL_TIMEOUT_SEC,
+            )
             text = _extract_mcp_payload(raw)
 
             if name in _LOOKUP_RETRY_TOOLS and _has_cjk_text_arg(args) and _looks_empty_lookup(text):
                 simp_args = _simplify_lookup_args(args)
                 if simp_args != args:
-                    raw_retry = await server.call_tool(name, simp_args)
+                    raw_retry = await asyncio.wait_for(
+                        server.call_tool(name, simp_args),
+                        timeout=MCP_TOOL_TIMEOUT_SEC,
+                    )
                     text_retry = _extract_mcp_payload(raw_retry)
                     if not _looks_empty_lookup(text_retry):
                         text = text_retry
@@ -623,6 +631,15 @@ async def invoke_mcp_tool(
                 )
             elapsed_ms = int((time.perf_counter() - start) * 1000)
             return text, False, elapsed_ms
+        except asyncio.TimeoutError:
+            elapsed_ms = int((time.perf_counter() - start) * 1000)
+            err_json = json.dumps(
+                {
+                    "error": f"工具 {name} 執行逾時（超過 {int(MCP_TOOL_TIMEOUT_SEC)} 秒），外部網站可能暫時無回應，請稍後再試。"
+                },
+                ensure_ascii=False,
+            )
+            return err_json, True, elapsed_ms
         except Exception as exc:
             elapsed_ms = int((time.perf_counter() - start) * 1000)
             err_json = json.dumps({"error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False)
@@ -742,6 +759,9 @@ def _is_transient_gemini_error(exc: Exception) -> bool:
             "resource_exhausted",
             "overloaded",
             "too many requests",
+            "timeout",
+            "timed out",
+            "readtimeout",
         )
     )
 
@@ -1203,11 +1223,20 @@ def _build_gemini_client(api_key: str) -> Any:
         return genai.Client(
             api_key=api_key,
             http_options=types.HttpOptions(
-                retry_options=types.HttpRetryOptions(attempts=1)
+                timeout=LLM_HTTP_TIMEOUT_MS,
+                retry_options=types.HttpRetryOptions(attempts=1),
             ),
         )
     except TypeError:
-        return genai.Client(api_key=api_key)
+        try:
+            return genai.Client(
+                api_key=api_key,
+                http_options=types.HttpOptions(
+                    retry_options=types.HttpRetryOptions(attempts=1)
+                ),
+            )
+        except TypeError:
+            return genai.Client(api_key=api_key)
 
 
 _LADDER_SEARCH_TOOLS: frozenset[str] = frozenset(
@@ -1226,6 +1255,7 @@ def _inspect_ladder_result(
             "league": "",
             "league_matched": False,
             "corpus_total": 0,
+            "ninja_url": "",
             "tool": tool_name,
         }
     data = _safe_json_loads(out_text)
@@ -1236,6 +1266,9 @@ def _inspect_ladder_result(
     matched = data.get("matched_builds")
     sample_size = data.get("sample_size")
     corpus_total = int(data.get("corpus_total_builds") or data.get("total_builds") or 0)
+    ninja_url = str(data.get("ninja_search_url") or "").strip()
+    if not ninja_url.startswith("https://"):
+        ninja_url = ""
     builds_list = (
         data.get("builds")
         if isinstance(data.get("builds"), list)
@@ -1254,6 +1287,7 @@ def _inspect_ladder_result(
         "league": str(data.get("league") or ""),
         "league_matched": league_matched is not False,
         "corpus_total": corpus_total,
+        "ninja_url": ninja_url,
         "tool": tool_name,
     }
 
@@ -1273,6 +1307,8 @@ def _build_empty_ladder_guard_reply(empty_infos: list[dict[str, Any]]) -> str:
     league = info.get("league") or "目前選擇的賽季"
     corpus_total = int(info.get("corpus_total") or 0)
     league_matched = bool(info.get("league_matched"))
+    ninja_url = str(info.get("ninja_url") or "")
+    ninja_line = f"\n3. 直接前往查看官網快照：[開啟 poe.ninja 該聯盟頁面]({ninja_url})" if ninja_url else ""
     if not league_matched or corpus_total == 0:
         return (
             f"### ⚠️ 目前查無「{league}」的忍者網（poe.ninja）BD 榜單資料\n\n"
@@ -1281,12 +1317,12 @@ def _build_empty_ladder_guard_reply(empty_infos: list[dict[str, Any]]) -> str:
             "- 為避免 AI 憑記憶捏造不屬於 PoE2 的流派或武器（例如 PoE1 劍類 BD），系統已攔截未經查證的猜測回覆。\n\n"
             "**建議做法**：\n"
             "1. 點上方賽季選單切回標記為 **「開放中」** 的聯盟（例如 **`Standard`**）後再查一次。\n"
-            "2. 或等官方新賽季正式開服、poe.ninja 公布榜單資料後再行查詢。"
+            f"2. 或等官方新賽季正式開服、poe.ninja 公布榜單資料後再行查詢。{ninja_line}"
         )
     return (
         f"### ⚠️ 在「{league}」中查無符合條件的 BD\n\n"
         f"- 目前該聯盟共收錄 **{corpus_total:,}** 筆角色快照，但符合你篩選條件的結果為 **`0 筆`**。\n"
-        "- 為避免 AI 憑記憶捏造流派，系統已停止推測；建議放寬篩選條件（例如移除特定傳奇或裝備限制）後再試一次。"
+        f"- 為避免 AI 憑記憶捏造流派，系統已停止推測；建議放寬篩選條件（例如移除特定傳奇或裝備限制）後再試一次。{ninja_line}"
     )
 
 
@@ -1452,7 +1488,7 @@ async def _run_openai_chat(
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     from openai import OpenAI
 
-    client = OpenAI(api_key=api_key, base_url=base_url)
+    client = OpenAI(api_key=api_key, base_url=base_url, timeout=45.0)
     specs = await get_tool_specs(profile)
     specs_by_name = {s["name"]: s for s in specs}
     tools = to_openai_tools(specs)

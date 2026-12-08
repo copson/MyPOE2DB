@@ -129,6 +129,11 @@
     .btn.ghost {
       background: transparent;
     }
+    .btn.danger {
+      background: rgba(248, 113, 113, 0.16);
+      color: #fecaca;
+      border-color: rgba(248, 113, 113, 0.55);
+    }
     .btn:disabled {
       opacity: 0.55;
       cursor: not-allowed;
@@ -746,6 +751,7 @@
           <textarea id="chat-input" placeholder="輸入繁體中文問題，例如：82 級調諧法杖做 T1 法傷 + 閃電法術技能等級期望成本…"></textarea>
           <div class="composer-actions">
             <button id="btn-send" class="btn primary" type="button">送出</button>
+            <button id="btn-cancel" class="btn danger" type="button" style="display:none">取消</button>
             <button id="btn-reset" class="btn ghost" type="button">新對話</button>
           </div>
         </div>
@@ -846,6 +852,8 @@
     const accessStorageKey = "poe2_access_key";
     let lastRegex = "";
     let currentPatch = "";
+    let activeChatController = null;
+    let activeChatTimer = null;
 
     function openAuthModal(errMsg = "") {
       $("auth-err").textContent = errMsg;
@@ -1338,18 +1346,35 @@
     }
 
     async function sendChat(customText) {
+      if (activeChatController) return;
       const text = (customText !== undefined ? customText : $("chat-input").value).trim();
       if (!text) return;
       if (customText === undefined) $("chat-input").value = "";
 
       appendMessage("user", `<p>${esc(text)}</p>`, "你", "");
-      const pending = appendMessage("assistant", "<p>正在呼叫 poe2brain 工具精算並整理繁體中文回答…</p>", "PoE2Brain", "處理中");
+      const pending = appendMessage("assistant", "<p>正在呼叫 poe2brain 工具精算並整理繁體中文回答…</p>", "PoE2Brain", "處理中 0s");
+      const metaRightEl = pending.querySelector(".msg-meta span:last-child");
+      const startedAt = Date.now();
+      activeChatTimer = setInterval(() => {
+        if (metaRightEl) {
+          const sec = Math.floor((Date.now() - startedAt) / 1000);
+          metaRightEl.textContent = `處理中 ${sec}s`;
+        }
+      }, 1000);
+
+      const controller = new AbortController();
+      activeChatController = controller;
+      const timeoutId = setTimeout(() => controller.abort("timeout"), 75000);
+
       $("btn-send").disabled = true;
+      $("btn-send").style.display = "none";
+      $("btn-cancel").style.display = "inline-flex";
 
       try {
         const res = await apiFetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             session_id: sessionId,
             message: text,
@@ -1362,9 +1387,22 @@
             base_url: $("cfg-baseurl").value.trim() || null,
           }),
         });
-        const data = await res.json();
+        const rawText = await res.text();
+        let data = null;
+        try {
+          data = JSON.parse(rawText);
+        } catch (_) {
+          data = null;
+        }
         pending.remove();
-        if (!res.ok) {
+        if (!data) {
+          appendMessage(
+            "error",
+            `<p>伺服器暫時無回應或登入已逾時（HTTP ${res.status}），請按 F5 重新整理頁面後再試。</p>`,
+            "回應異常",
+            `HTTP ${res.status}`
+          );
+        } else if (!res.ok) {
           appendMessage("error", `<p>${esc(data.detail || "發生未知錯誤")}</p>`, "錯誤", `HTTP ${res.status}`);
         } else {
           const modelLabel = data.fallback_from
@@ -1382,11 +1420,37 @@
         }
       } catch (err) {
         pending.remove();
-        appendMessage("error", `<p>網路請求失敗：${esc(err.message)}</p>`, "連線錯誤", "");
+        const reason = controller.signal.reason;
+        if (reason === "user") {
+          appendMessage("error", "<p>已手動取消本次提問。</p>", "已取消", "");
+        } else if (reason === "timeout" || err.name === "AbortError") {
+          appendMessage(
+            "error",
+            "<p>請求逾時（超過 75 秒未收到回應），可能是 Cloud Run 正在切換版本或外部查詢過慢，請再試一次。</p>",
+            "連線逾時",
+            ""
+          );
+        } else {
+          appendMessage("error", `<p>網路請求失敗：${esc(err.message)}</p>`, "連線錯誤", "");
+        }
       } finally {
+        clearTimeout(timeoutId);
+        if (activeChatTimer) {
+          clearInterval(activeChatTimer);
+          activeChatTimer = null;
+        }
+        activeChatController = null;
+        $("btn-cancel").style.display = "none";
+        $("btn-send").style.display = "inline-flex";
         $("btn-send").disabled = false;
       }
     }
+
+    $("btn-cancel").addEventListener("click", () => {
+      if (activeChatController) {
+        activeChatController.abort("user");
+      }
+    });
 
     $("btn-send").addEventListener("click", () => sendChat());
     $("chat-input").addEventListener("keydown", (e) => {

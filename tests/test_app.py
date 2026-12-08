@@ -956,3 +956,28 @@ def test_empty_ninja_search_blocks_llm_hallucination(monkeypatch) -> None:
                 assert "查無" in ans
                 assert "Conquerors of Wraeclast" in ans
                 assert "Standard" in ans
+
+
+def test_mcp_tool_timeout_releases_lock_cleanly(monkeypatch) -> None:
+    import json
+
+    monkeypatch.setattr(agent_bridge, "MCP_TOOL_TIMEOUT_SEC", 0.05)
+
+    class SlowServer:
+        async def call_tool(self, _name, _args):
+            await asyncio.sleep(0.5)
+            return []
+
+    with patch("agent_bridge.get_mcp_server", return_value=SlowServer()):
+        out_text, is_err, _elapsed = asyncio.run(
+            agent_bridge.invoke_mcp_tool("core", "poe2_ninja_search", {"league": "Standard"})
+        )
+        assert is_err is True
+        parsed = json.loads(out_text)
+        assert "逾時" in parsed["error"]
+        assert not agent_bridge._TOOL_LOCK.locked()
+
+    with TestClient(app) as client:
+        home = client.get("/")
+        assert 'id="btn-cancel"' in home.text
+        assert "AbortController" in home.text
