@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>PoE2Brain 繁中平板工作台</title>
+  <title>PoE2Brain</title>
   <style>
     :root {
       --bg: #0d0f14;
@@ -646,7 +646,7 @@
 <body>
   <header class="topbar">
     <div class="topbar-row">
-      <div id="brand-title" class="brand">🧠 PoE2Brain 繁中平板工作台</div>
+      <div id="brand-title" class="brand">🧠 PoE2Brain</div>
       <div class="badges">
         <span id="badge-patch" class="pill">Patch 讀取中…</span>
         <select id="cfg-league" class="league-select" aria-label="選擇賽季" title="目前市集與通貨查詢賽季">
@@ -1062,10 +1062,6 @@
         const data = await res.json();
         currentPatch = data.patch || "";
         $("badge-patch").textContent = currentPatch ? `Patch ${currentPatch}` : "Patch";
-        if (currentPatch) {
-          document.title = `PoE2Brain ${currentPatch} 繁中平板工作台`;
-          $("brand-title").textContent = `🧠 PoE2Brain ${currentPatch} 平板工作台`;
-        }
         const pobEl = $("badge-pob");
         pobEl.textContent = data.pob2_ready ? "PoB2 LuaJIT 就緒" : "PoB2 未編譯";
         pobEl.className = "pill " + (data.pob2_ready ? "ok" : "warn");

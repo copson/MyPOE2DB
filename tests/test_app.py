@@ -47,7 +47,7 @@ def test_http_endpoints_and_traditional_chinese_direct_tools() -> None:
     with TestClient(app) as client:
         res_home = client.get("/")
         assert res_home.status_code == 200
-        assert "PoE2Brain 繁中平板工作台" in res_home.text
+        assert "🧠 PoE2Brain" in res_home.text
         assert 'id="cfg-league"' in res_home.text
         assert 'target="_blank"' in res_home.text
 
