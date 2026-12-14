@@ -105,9 +105,11 @@ SYSTEM_INSTRUCTION = f"""你是「PoE2Brain 繁中平板助手」，專門服務
    - `poe2_craft_plan` 可直接傳入底材英文名（如 `base="Attuned Wand"`）與目標詞綴關鍵字陣列（如 `target=["Spell Damage", "Lightning Spell Skills"]`、`ilvl=82`、`buy_exalted=1200`）；若不確定名稱可先用 `poe2_search_knowledge`（或完整工具集下的 `poe2_inspect_base`）確認。
    - 針對半成品裝備下一步該點哪顆通貨或何時止損，可使用 `poe2_craft_next`；查詢目標詞綴的最佳物品等級（避免無用詞綴稀釋機率）可使用 `poe2_craft_sweetspot`（系統亦會自動繪製 ilvl 機率圖表）。
    - 若即時通貨匯率查詢在雲端環境受限，可補傳 `offline_prices=True` 重跑一次，並說明使用的是參考離線通貨價格；最後對比使用者提供的市集成品價格，給出明確結論與風險提示。
-5. **PoB2 分享碼 / 角色分析與雙 BD 比對**：
-   - 收到單一 PoB2 碼、`pobb.in` 或 `poe.ninja` 連結時，先用 `poe2_pob_load` 載入槽位（若系統已無損預載至 `slot="main"` 則勿重複載入），再呼叫 `poe2_pob_audit`（預設可帶 `lang="zh"`）或 `poe2_pob_stats` / `poe2_pob_supports` 分析，並將結果翻成流暢的繁體中文。
-   - **雙 BD 比對分析**：當使用者提供兩個角色連結或 PoB2 分享碼要求比對（例如比較自己的角色與忍者網上的參考古靈 BD）時，系統會將第 1 個載入 `slot="main"`、第 2 個載入 `slot="ref"`；請直接呼叫 `poe2_pob_compare(slot_a="main", slot_b="ref", dewater=True, attribute=True, lang="zh-TW")`，以繁體中文整理去水後的 DPS／EHP 差距、歸因分析（裝備 vs 天賦 vs 寶石各貢獻多少）、關鍵裝備與天賦差異、洗點金幣費用，並給出優先改造順序。
+5. **PoB2 分享碼 / 角色 / `.build` 檔案匯入、雙 BD 比對與 `.build` 匯出**：
+   - 工作台支援匯入其他玩家的 PoB2 分享碼、XML、GGG `.build` 檔案，以及 `pobb.in`、`poe.ninja`、`Maxroll`、`Mobalytics`、`poe2db.tw/pob`、`pob.codes`、`Pastebin`、`Rentry` 等連結。
+   - 收到單一分享碼、`.build` 內容或連結時，先用 `poe2_pob_load` 載入槽位（若系統已無損預載至 `slot="main"` 則勿重複載入），再呼叫 `poe2_pob_audit`（預設可帶 `lang="zh"`）或 `poe2_pob_stats` / `poe2_pob_supports` 分析，並將結果翻成流暢的繁體中文。
+   - **雙 BD 比對分析**：當使用者提供兩個角色連結、`.build` 檔或 PoB2 分享碼要求比對（例如比較自己的角色與其他玩家或忍者網 BD）時，系統會將第 1 個載入 `slot="main"`、第 2 個載入 `slot="ref"`；請直接呼叫 `poe2_pob_compare(slot_a="main", slot_b="ref", dewater=True, attribute=True, lang="zh-TW")`，以繁體中文整理去水後的 DPS／EHP 差距、歸因分析（裝備 vs 天賦 vs 寶石各貢獻多少）、關鍵裝備與天賦差異、洗點金幣費用，並給出優先改造順序。
+   - **匯出 `.build` 檔案或分享連結**：當使用者要求匯出 PoE2 遊戲內 Build Planner 用的 `.build` 檔（或開荒里程碑 `.build` 包）時，請先確保角色已載入 `slot="main"`，再呼叫 `poe2_pob_export(slot="main", fmt="ggg_json")`（若要求分階段開荒包則用 `fmt="ggg_build_pack"`），並告知使用者可直接點擊訊息下方的「📥 下載 `.build` 檔」或產生 `pobb.in` / `poe2db` 連結按鈕。
 6. **Trade2 即時市集與換裝查詢規範**：
    - 當使用者詢問指定預算與部位（例如「5E 買適合目前等級的十字弓」、「找 10D 以內提升」或裝備查價）時，請優先呼叫 `poe2_trade_link`（可搭配 `fetch_sample=5` 取得真實架上樣本與適當排序如 `dps_desc` / `price_asc`），或是搭配已載入的 PoB2 角色呼叫 `poe2_find_upgrades` / `poe2_plan_upgrades`。
    - 呼叫 `poe2_trade_link` 查泛用裝備類別（如十字弓、弓、法杖、長杖、胸甲、戒指等）時，**必須填在 `category`（例如 `category="weapon.crossbow"`），不可填在 `base_type`**（`base_type` 僅用於具體底材名如 `Engraved Crossbow`、`Attuned Wand`）；設定 `max_price` 時請一併指定 `price_currency`（如 `"exalted"` 或 `"divine"`）。
@@ -418,6 +420,7 @@ _CORE_EXTRA_TOOLS: tuple[str, ...] = (
     "poe2_pob_suggest_nodes",
     "poe2_pob_compare",
     "poe2_pob_stats",
+    "poe2_pob_export",
     "poe2_craft_next",
     "poe2_craft_sweetspot",
 )
@@ -961,6 +964,111 @@ def _scope_pob_slot(session_id: str | None, logical_slot: str | None) -> str:
     return base if base.startswith(prefix) else f"{prefix}{base}"
 
 
+def _unscope_pob_slot(session_id: str | None, slot: str | None) -> str:
+    raw = (slot or "main").strip() or "main"
+    sid = (session_id or "").strip()
+    if sid:
+        prefix = _session_slot_prefix(sid)
+        if raw.startswith(prefix):
+            raw = raw[len(prefix) :] or "main"
+    return raw
+
+
+_POB_ACTIVITY_TOOLS: frozenset[str] = frozenset(
+    {
+        "poe2_pob_load",
+        "poe2_pob_audit",
+        "poe2_pob_export",
+        "poe2_pob_fix_gaps",
+        "poe2_pob_optimize_runes",
+        "poe2_pob_what_if",
+        "poe2_pob_tree",
+        "poe2_pob_compare",
+        "poe2_pob_stats",
+        "poe2_pob_supports",
+        "poe2_pob_hc_audit",
+        "poe2_pob_import_character",
+        "poe2_pob_import_local",
+    }
+)
+
+_EXPORT_MIME_BY_FMT: dict[str, tuple[str, str]] = {
+    "ggg_json": (".build", "application/json; charset=utf-8"),
+    "ggg_build_pack": ("_pack.json", "application/json; charset=utf-8"),
+    "xml": (".xml", "application/xml; charset=utf-8"),
+    "code": (".txt", "text/plain; charset=utf-8"),
+}
+
+
+def _sanitize_build_filename(name: str | None, fmt: str) -> str:
+    ext, _ = _EXPORT_MIME_BY_FMT.get(fmt, (".txt", "text/plain; charset=utf-8"))
+    cleaned = re.sub(r'[\\/:*?"<>|\r\n\t]+', " ", (name or "")).strip().strip(".")
+    cleaned = re.sub(r"\s+", "_", cleaned)[:80]
+    stem = cleaned or "poe2_build"
+    return f"{stem}{ext}"
+
+
+def _record_pob_slot(pob_slots: list[dict[str, Any]], logical_slot: str) -> None:
+    slot = (logical_slot or "main").strip() or "main"
+    if any(item.get("slot") == slot for item in pob_slots):
+        return
+    label = (
+        "主槽位 (main)"
+        if slot == "main"
+        else ("參考槽位 (ref)" if slot == "ref" else f"槽位 ({slot})")
+    )
+    pob_slots.append({"slot": slot, "label": label})
+
+
+def _collect_pob_activity(
+    tool_name: str,
+    tool_args: dict[str, Any],
+    out_text: str,
+    is_err: bool,
+    session_id: str | None,
+    pob_slots: list[dict[str, Any]] | None,
+    build_exports: list[dict[str, Any]] | None,
+) -> None:
+    if is_err or tool_name not in _POB_ACTIVITY_TOOLS:
+        return
+    parsed = _safe_json_loads(out_text)
+    if isinstance(parsed, dict) and parsed.get("error"):
+        return
+    if pob_slots is not None:
+        if tool_name == "poe2_pob_compare":
+            _record_pob_slot(
+                pob_slots, _unscope_pob_slot(session_id, str(tool_args.get("slot_a") or "main"))
+            )
+            _record_pob_slot(
+                pob_slots, _unscope_pob_slot(session_id, str(tool_args.get("slot_b") or "ref"))
+            )
+            return
+        logical_slot = _unscope_pob_slot(session_id, str(tool_args.get("slot") or "main"))
+        _record_pob_slot(pob_slots, logical_slot)
+    else:
+        logical_slot = _unscope_pob_slot(session_id, str(tool_args.get("slot") or "main"))
+
+    if build_exports is not None and tool_name == "poe2_pob_export" and isinstance(parsed, dict):
+        exported = parsed.get("exported")
+        fmt = str(parsed.get("format") or tool_args.get("fmt") or "").strip()
+        if isinstance(exported, str) and exported.strip() and fmt in _EXPORT_MIME_BY_FMT:
+            inferred_name = None
+            if fmt == "ggg_json":
+                doc = _safe_json_loads(exported)
+                if isinstance(doc, dict):
+                    inferred_name = doc.get("name")
+            _, mime = _EXPORT_MIME_BY_FMT[fmt]
+            build_exports.append(
+                {
+                    "slot": logical_slot,
+                    "format": fmt,
+                    "filename": _sanitize_build_filename(inferred_name, fmt),
+                    "mime": mime,
+                    "content": exported,
+                }
+            )
+
+
 def _apply_session_pob_slots(
     tool_name: str,
     tool_args: dict[str, Any],
@@ -1335,6 +1443,8 @@ async def _run_gemini_chat(
     profile: str,
     selected_league: str,
     raw_user_message: str,
+    pob_slots_out: list[dict[str, Any]] | None = None,
+    build_exports_out: list[dict[str, Any]] | None = None,
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], str, str | None]:
     client = _build_gemini_client(api_key)
     specs = await get_tool_specs(profile)
@@ -1438,6 +1548,15 @@ async def _run_gemini_chat(
                     had_other_tool = True
                 _collect_trade_links(fc_name, out_text, is_err, trade_links)
                 _collect_craft_charts(fc_name, out_text, is_err, craft_charts)
+                _collect_pob_activity(
+                    fc_name,
+                    fc_args,
+                    out_text,
+                    is_err,
+                    session_id,
+                    pob_slots_out,
+                    build_exports_out,
+                )
                 traces.append(
                     {
                         "tool": fc_name,
@@ -1485,6 +1604,8 @@ async def _run_openai_chat(
     profile: str,
     selected_league: str,
     raw_user_message: str,
+    pob_slots_out: list[dict[str, Any]] | None = None,
+    build_exports_out: list[dict[str, Any]] | None = None,
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     from openai import OpenAI
 
@@ -1566,6 +1687,15 @@ async def _run_openai_chat(
                 had_other_tool = True
             _collect_trade_links(tc_name, out_text, is_err, trade_links)
             _collect_craft_charts(tc_name, out_text, is_err, craft_charts)
+            _collect_pob_activity(
+                tc_name,
+                tc_args,
+                out_text,
+                is_err,
+                session_id,
+                pob_slots_out,
+                build_exports_out,
+            )
             traces.append(
                 {
                     "tool": tc_name,
@@ -1593,7 +1723,17 @@ _POB_CODE_RE = re.compile(
     r"(?<![A-Za-z0-9_+=/\-])(eN[A-Za-z0-9_+/=\s-]{120,})(?![A-Za-z0-9_+=/\-])"
 )
 _POB_SHARE_URL_RE = re.compile(
-    r"https?://(?:www\.)?(?:poe2?\.ninja/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:poe2/)?(?:pob|profile|builds)/[^\s<>\"'，。、；：！？）】》」』]+|pobb\.in/[^\s<>\"'，。、；：！？）】》」』]+)",
+    r"https?://(?:www\.)?(?:"
+    r"poe2?\.ninja/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:poe2/)?(?:pob|profile|builds)/[^\s<>\"'，。、；：！？）】》」』]+"
+    r"|pobb\.in/[^\s<>\"'，。、；：！？）】》」』]+"
+    r"|poe2?db\.tw/pob/[^\s<>\"'，。、；：！？）】》」』]+"
+    r"|pob\.codes/b/[^\s<>\"'，。、；：！？）】》」』]+"
+    r"|maxroll\.gg/poe2/(?:pob|planner|build-guides)/[^\s<>\"'，。、；：！？）】》」』]+"
+    r"|mobalytics\.gg/poe-2/(?:builds|profile)/[^\s<>\"'，。、；：！？）】》」』]+"
+    r"|pastebin\.com/[^\s<>\"'，。、；：！？）】》」』]+"
+    r"|pastebinp\.com/[^\s<>\"'，。、；：！？）】》」』]+"
+    r"|rentry\.co/[^\s<>\"'，。、；：！？）】》」』]+"
+    r")",
     re.IGNORECASE,
 )
 _NINJA_PROFILE_CHAR_RE = re.compile(
@@ -1604,6 +1744,178 @@ _NINJA_LOCALE_PREFIX_RE = re.compile(
     r"^(https?://(?:www\.)?poe2?\.ninja)/[a-z]{2}(?:-[a-z]{2})?/((?:poe2/)?(?:pob|profile|builds)/.+)$",
     re.IGNORECASE,
 )
+
+_GGG_BUILD_STRUCT_KEYS: frozenset[str] = frozenset(
+    {"tree", "passives", "passiveTree", "nodes", "skillGroups", "skills", "passives_tree"}
+)
+_GGG_BUILD_META_KEYS: frozenset[str] = frozenset(
+    {"class", "className", "ascendancy", "ascendancyName", "version", "name", "buildName"}
+)
+
+POE2_SHARE_UPLOAD_TARGETS: dict[str, dict[str, str]] = {
+    "pobb.in": {
+        "label": "pobb.in",
+        "post_url": "https://pobb.in/pob/",
+        "post_fields": "",
+        "code_out": "https://pobb.in/",
+    },
+    "poe2db.tw": {
+        "label": "poe2db.tw",
+        "post_url": "https://poe2db.tw/pob/api/gen",
+        "post_fields": "",
+        "code_out": "",
+    },
+    "maxroll": {
+        "label": "Maxroll",
+        "post_url": "https://maxroll.gg/poe2/api/pob",
+        "post_fields": "pobCode=",
+        "code_out": "https://maxroll.gg/poe2/pob/",
+    },
+    "poe.ninja": {
+        "label": "poe.ninja",
+        "post_url": "https://poe.ninja/poe2/pob/api/upload",
+        "post_fields": "code=",
+        "code_out": "",
+    },
+}
+
+
+def _resolve_share_site_download_url(url: str) -> tuple[str, str] | None:
+    """Map PoB share-site URLs (mirroring pob-redux sites.rs) to (site_label, raw_download_url)."""
+    raw = url.strip()
+    if not raw:
+        return None
+    parsed = urlparse(raw)
+    if parsed.scheme not in ("http", "https"):
+        return None
+    host = (parsed.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    path = parsed.path.strip("/")
+    if not path:
+        return None
+    query = f"?{parsed.query}" if parsed.query else ""
+    first_seg = path.split("/", 1)[0]
+
+    if host == "maxroll.gg":
+        if path.startswith("poe2/pob/") and len(path) > len("poe2/pob/"):
+            bid = path[len("poe2/pob/") :]
+            return ("Maxroll", f"https://maxroll.gg/poe2/api/pob/{bid}{query}")
+        return None
+    if host == "pobb.in":
+        if path.startswith("pob/") and len(path) > 4:
+            return ("pobb.in", f"https://pobb.in/{path}{query}")
+        return ("pobb.in", f"https://pobb.in/pob/{path}{query}")
+    if host == "pob.codes":
+        if path.startswith("b/") and len(path) > 2:
+            bid = path[2:]
+            return ("pob.codes", f"https://api.pob.codes/{bid}/raw")
+        return None
+    if host in ("poe.ninja", "poe2.ninja"):
+        poe2 = host == "poe2.ninja" or path.startswith("poe2/")
+        if not poe2:
+            return None
+        p = path[len("poe2/") :] if path.startswith("poe2/") else path
+        if p.startswith("pob/raw/") and len(p) > len("pob/raw/"):
+            return ("poe.ninja", f"https://poe.ninja/poe2/{p}{query}")
+        if p.startswith("pob/") and len(p) > len("pob/"):
+            bid = p[len("pob/") :]
+            return ("poe.ninja", f"https://poe.ninja/poe2/pob/raw/{bid}{query}")
+        return None
+    if host == "poe2db.tw":
+        if path.startswith("pob/") and len(path) > len("pob/"):
+            rest = path[len("pob/") :]
+            if rest.endswith("/raw"):
+                return ("poe2db.tw", f"https://poe2db.tw/pob/{rest}")
+            return ("poe2db.tw", f"https://poe2db.tw/pob/{rest}/raw")
+        return None
+    if host == "poedb.tw":
+        if path.startswith("pob/") and len(path) > len("pob/"):
+            rest = path[len("pob/") :]
+            if rest.endswith("/raw"):
+                return ("poedb.tw", f"https://poedb.tw/pob/{rest}")
+            return ("poedb.tw", f"https://poedb.tw/pob/{rest}/raw")
+        return None
+    if host == "pastebin.com":
+        if path.startswith("raw/") and len(path) > 4:
+            return ("Pastebin.com", f"https://pastebin.com/{path}")
+        return ("Pastebin.com", f"https://pastebin.com/raw/{first_seg}")
+    if host == "pastebinp.com":
+        if path.startswith("raw/") and len(path) > 4:
+            return ("PastebinP.com", f"https://pastebinp.com/{path}")
+        return ("PastebinP.com", f"https://pastebinp.com/raw/{first_seg}")
+    if host == "rentry.co":
+        if path.startswith("paste/") and path.endswith("/raw"):
+            return ("Rentry.co", f"https://rentry.co/{path}")
+        if path.startswith("paste/") and len(path) > 6:
+            pid = path[6:]
+            return ("Rentry.co", f"https://rentry.co/paste/{pid}/raw")
+        return ("Rentry.co", f"https://rentry.co/paste/{first_seg}/raw")
+    return None
+
+
+def _is_valid_raw_build_text(text: str) -> bool:
+    body = text.strip()
+    if not body:
+        return False
+    low = body[:200].lower()
+    if low.startswith("<!doctype") or low.startswith("<html"):
+        return False
+    if body.startswith("<PathOfBuilding") or body.startswith("{"):
+        return True
+    return len(body) >= 80 and not body.startswith("<")
+
+
+def _sync_fetch_share_site_code(url: str) -> str | None:
+    resolved = _resolve_share_site_download_url(url)
+    if not resolved:
+        return None
+    _, raw_url = resolved
+    headers = {"User-Agent": "poe2brain-tablet/0.1 Path of Building"}
+    try:
+        with httpx.Client(headers=headers, follow_redirects=True, timeout=15.0) as client:
+            resp = client.get(raw_url)
+            if resp.status_code == 200 and _is_valid_raw_build_text(resp.text):
+                return resp.text.strip()
+    except Exception:
+        pass
+    try:
+        from curl_cffi import requests as cf_requests
+
+        resp2 = cf_requests.get(raw_url, impersonate="chrome", timeout=15)
+        if resp2.status_code == 200 and _is_valid_raw_build_text(resp2.text):
+            return resp2.text.strip()
+    except Exception:
+        pass
+    return None
+
+
+def _find_ggg_build_json_spans(message: str) -> list[tuple[int, int, str]]:
+    spans: list[tuple[int, int, str]] = []
+    decoder = json.JSONDecoder()
+    idx = 0
+    n = len(message)
+    while idx < n:
+        brace = message.find("{", idx)
+        if brace < 0:
+            break
+        try:
+            obj, end_idx = decoder.raw_decode(message, brace)
+        except Exception:
+            idx = brace + 1
+            continue
+        raw_slice = message[brace:end_idx]
+        if (
+            isinstance(obj, dict)
+            and len(raw_slice) >= 40
+            and any(k in obj for k in _GGG_BUILD_STRUCT_KEYS)
+            and any(k in obj for k in _GGG_BUILD_META_KEYS)
+        ):
+            spans.append((brace, end_idx, raw_slice.strip()))
+            idx = end_idx
+        else:
+            idx = brace + 1
+    return spans
 
 
 def _sync_fetch_ninja_profile_pob(url: str) -> str | None:
@@ -1646,7 +1958,12 @@ async def _resolve_pob_source(source: str) -> str:
             return resolved
     m_loc = _NINJA_LOCALE_PREFIX_RE.match(s)
     if m_loc:
-        return f"{m_loc.group(1)}/{m_loc.group(2)}"
+        s = f"{m_loc.group(1)}/{m_loc.group(2)}"
+    share_match = _resolve_share_site_download_url(s)
+    if share_match is not None:
+        fetched = await asyncio.to_thread(_sync_fetch_share_site_code, s)
+        if fetched:
+            return fetched
     return s
 
 
@@ -1657,6 +1974,8 @@ def _extract_pob_sources(message: str, max_sources: int = 2) -> tuple[list[str],
     candidates: list[tuple[int, int, str, str, str]] = []
     for m in _POB_XML_RE.finditer(message):
         candidates.append((m.start(), m.end(), "xml", m.group(0).strip(), "[已省略 PoB2 原始 XML]"))
+    for start, end, raw_json in _find_ggg_build_json_spans(message):
+        candidates.append((start, end, "ggg_build", raw_json, "[已省略 GGG .build 檔案內容]"))
     for m in _POB_CODE_RE.finditer(message):
         compact = re.sub(r"\s+", "", m.group(1))
         if len(compact) >= 120:
@@ -1681,7 +2000,7 @@ def _extract_pob_sources(message: str, max_sources: int = 2) -> tuple[list[str],
     seen: set[str] = set()
     replace_spans: list[tuple[int, int, str]] = []
     for start, end, kind, val, repl in non_overlapping:
-        if kind in ("xml", "code"):
+        if kind in ("xml", "code", "ggg_build"):
             replace_spans.append((start, end, repl))
         if val not in seen and len(sources) < max_sources:
             seen.add(val)
@@ -1814,6 +2133,13 @@ async def chat(
     start = time.perf_counter()
 
     llm_message, preload_traces = await _preload_pob_if_present(message, session_id=session_id)
+    pob_slots: list[dict[str, Any]] = []
+    build_exports: list[dict[str, Any]] = []
+    for tr in preload_traces:
+        if tr.get("ok"):
+            tr_args = tr.get("arguments") or {}
+            _record_pob_slot(pob_slots, str(tr_args.get("slot") or "main"))
+
     llm_message = (
         f"[目前首頁選擇的賽季：{selected_league}；市集、通貨與升級查詢請優先使用此賽季。]\n"
         + llm_message
@@ -1829,6 +2155,8 @@ async def chat(
             profile=prof,
             selected_league=selected_league,
             raw_user_message=message,
+            pob_slots_out=pob_slots,
+            build_exports_out=build_exports,
         )
     else:
         answer, traces, trade_links, craft_charts = await _run_openai_chat(
@@ -1840,6 +2168,8 @@ async def chat(
             profile=prof,
             selected_league=selected_league,
             raw_user_message=message,
+            pob_slots_out=pob_slots,
+            build_exports_out=build_exports,
         )
 
     all_traces = [*preload_traces, *traces]
@@ -1852,6 +2182,8 @@ async def chat(
         "answer": answer,
         "trade_links": trade_links,
         "craft_charts": craft_charts,
+        "pob_slots": pob_slots,
+        "build_exports": build_exports,
         "traces": all_traces,
         "elapsed_ms": int((time.perf_counter() - start) * 1000),
     }
@@ -2075,6 +2407,137 @@ async def direct_craft_plan(
     return {"ok": ok, "data": data, "chart": chart}
 
 
+async def direct_pob_import(
+    source: str,
+    slot: str = "main",
+    session_id: str | None = None,
+) -> dict[str, Any]:
+    if not get_pob2_paths().is_ready:
+        return {
+            "ok": False,
+            "error": "此環境尚未安裝無頭 PoB2 (LuaJIT) 執行檔；在雲端 Docker 部署時會自動編譯就緒。",
+        }
+    logical_slot = (slot or "main").strip() or "main"
+    physical_slot = _scope_pob_slot(session_id, logical_slot)
+    resolved_src = await _resolve_pob_source(source)
+    load_raw, load_err, _ = await invoke_mcp_tool(
+        "core", "poe2_pob_load", {"source": resolved_src, "slot": physical_slot, "lang": "zh"}
+    )
+    load_data = _safe_json_loads(load_raw)
+    ok = (not load_err) and not (isinstance(load_data, dict) and load_data.get("error"))
+    if not ok:
+        return {"ok": False, "slot": logical_slot, "error": load_data}
+    return {"ok": True, "slot": logical_slot, "load": load_data}
+
+
+async def direct_pob_export(
+    slot: str = "main",
+    fmt: str = "ggg_json",
+    session_id: str | None = None,
+    source: str | None = None,
+    filename: str | None = None,
+) -> dict[str, Any]:
+    fmt_clean = (fmt or "ggg_json").strip()
+    if fmt_clean not in _EXPORT_MIME_BY_FMT:
+        return {
+            "ok": False,
+            "error": f"不支援的匯出格式：{fmt_clean!r}（僅支援 ggg_json、ggg_build_pack、code、xml）。",
+        }
+    if not get_pob2_paths().is_ready:
+        return {
+            "ok": False,
+            "error": "此環境尚未安裝無頭 PoB2 (LuaJIT) 執行檔；在雲端 Docker 部署時會自動編譯就緒。",
+        }
+    logical_slot = (slot or "main").strip() or "main"
+    if source and source.strip():
+        imp = await direct_pob_import(source.strip(), slot=logical_slot, session_id=session_id)
+        if not imp.get("ok"):
+            return imp
+
+    physical_slot = _scope_pob_slot(session_id, logical_slot)
+    raw, is_err, _ = await invoke_mcp_tool(
+        "full", "poe2_pob_export", {"slot": physical_slot, "fmt": fmt_clean}
+    )
+    data = _safe_json_loads(raw)
+    if is_err or (isinstance(data, dict) and data.get("error")):
+        err_msg = data.get("error") if isinstance(data, dict) else data
+        return {"ok": False, "slot": logical_slot, "error": err_msg or "匯出失敗。"}
+
+    exported = data.get("exported") if isinstance(data, dict) else (raw if isinstance(raw, str) else "")
+    if not isinstance(exported, str) or not exported.strip():
+        return {"ok": False, "slot": logical_slot, "error": "PoB2 未回傳可匯出的構筑內容。"}
+
+    inferred_name = filename
+    if not inferred_name and fmt_clean == "ggg_json":
+        doc = _safe_json_loads(exported)
+        if isinstance(doc, dict) and isinstance(doc.get("name"), str):
+            inferred_name = doc["name"]
+    _, mime = _EXPORT_MIME_BY_FMT[fmt_clean]
+    return {
+        "ok": True,
+        "slot": logical_slot,
+        "format": fmt_clean,
+        "filename": _sanitize_build_filename(inferred_name, fmt_clean),
+        "mime": mime,
+        "content": exported,
+    }
+
+
+def _sync_upload_share_code(site: str, code: str) -> dict[str, Any]:
+    key = (site or "pobb.in").strip().lower()
+    target = POE2_SHARE_UPLOAD_TARGETS.get(key)
+    if target is None:
+        supported = ", ".join(t["label"] for t in POE2_SHARE_UPLOAD_TARGETS.values())
+        return {"ok": False, "error": f"不支援的分享網站 {site!r}，可用選項：{supported}。"}
+
+    clean_code = (code or "").strip()
+    if not clean_code:
+        return {"ok": False, "error": "PoB2 分享碼為空，無法上傳產生連結。"}
+
+    post_fields = target["post_fields"]
+    body = f"{post_fields}{clean_code}"
+    content_type = "text/plain" if not post_fields else "application/x-www-form-urlencoded"
+    headers = {
+        "User-Agent": "poe2brain-tablet/0.1 Path of Building",
+        "Content-Type": content_type,
+    }
+    try:
+        with httpx.Client(follow_redirects=True, timeout=25.0) as client:
+            resp = client.post(target["post_url"], headers=headers, content=body.encode("utf-8"))
+        text = resp.text.strip()
+        if not (200 <= resp.status_code < 300):
+            detail = f": {text[:200]}" if text else ""
+            return {"ok": False, "error": f"{target['label']} 回傳 HTTP {resp.status_code}{detail}"}
+        if not text or "<" in text:
+            return {"ok": False, "error": f"{target['label']} 未回傳有效的分享連結。"}
+        url = (
+            text
+            if text.startswith(("http://", "https://"))
+            else f"{target['code_out']}{text}"
+        )
+        return {"ok": True, "site": target["label"], "url": url, "code": clean_code}
+    except Exception as exc:
+        return {"ok": False, "error": f"上傳至 {target['label']} 失敗：{exc}"}
+
+
+async def direct_pob_share(
+    site: str = "pobb.in",
+    slot: str = "main",
+    session_id: str | None = None,
+    source: str | None = None,
+    code: str | None = None,
+) -> dict[str, Any]:
+    share_code = (code or "").strip()
+    if not share_code:
+        exp = await direct_pob_export(
+            slot=slot, fmt="code", session_id=session_id, source=source
+        )
+        if not exp.get("ok"):
+            return exp
+        share_code = str(exp.get("content") or "").strip()
+    return await asyncio.to_thread(_sync_upload_share_code, site, share_code)
+
+
 async def direct_pob_audit(
     source: str,
     slot: str = "main",
@@ -2098,7 +2561,7 @@ async def direct_pob_audit(
         "core", "poe2_pob_audit", {"slot": physical_slot, "lang": "zh"}
     )
     audit_data = _safe_json_loads(audit_raw)
-    return {"ok": not audit_err, "load": load_data, "audit": audit_data}
+    return {"ok": not audit_err, "slot": slot, "load": load_data, "audit": audit_data}
 
 
 async def direct_inspect_base(name: str, ilvl: int = 82) -> dict[str, Any]:

@@ -981,3 +981,247 @@ def test_mcp_tool_timeout_releases_lock_cleanly(monkeypatch) -> None:
         home = client.get("/")
         assert 'id="btn-cancel"' in home.text
         assert "AbortController" in home.text
+        assert 'id="btn-chat-import-file"' in home.text
+        assert 'id="btn-pob-export-build"' in home.text
+        assert 'id="btn-pob-share-pobbin"' in home.text
+        assert 'id="btn-pob-share-poe2db"' in home.text
+
+
+def test_share_site_download_url_resolution() -> None:
+    resolve = agent_bridge._resolve_share_site_download_url
+    assert resolve("https://pobb.in/abc123") == ("pobb.in", "https://pobb.in/pob/abc123")
+    assert resolve("https://maxroll.gg/poe2/pob/xyz") == ("Maxroll", "https://maxroll.gg/poe2/api/pob/xyz")
+    assert resolve("https://poe.ninja/poe2/pob/abc") == ("poe.ninja", "https://poe.ninja/poe2/pob/raw/abc")
+    assert resolve("https://poe2.ninja/pob/abc") == ("poe.ninja", "https://poe.ninja/poe2/pob/raw/abc")
+    assert resolve("https://poe2db.tw/pob/abc") == ("poe2db.tw", "https://poe2db.tw/pob/abc/raw")
+    assert resolve("https://poedb.tw/pob/abc") == ("poedb.tw", "https://poedb.tw/pob/abc/raw")
+    assert resolve("https://pob.codes/b/abc") == ("pob.codes", "https://api.pob.codes/abc/raw")
+    assert resolve("https://pastebin.com/AbC123") == ("Pastebin.com", "https://pastebin.com/raw/AbC123")
+    assert resolve("https://pastebinp.com/AbC123") == ("PastebinP.com", "https://pastebinp.com/raw/AbC123")
+    assert resolve("https://rentry.co/mypaste") == ("Rentry.co", "https://rentry.co/paste/mypaste/raw")
+    assert resolve("https://example.com/whatever") is None
+    assert resolve("https://maxroll.gg/poe2/build-guides/deadeye") is None
+    assert "poe2_pob_export" in agent_bridge._CORE_EXTRA_TOOLS
+
+
+def test_extract_pob_sources_multisite_and_ggg_build_json() -> None:
+    import json
+
+    sample_build = json.dumps(
+        {
+            "version": 1,
+            "name": "Conqueror Spark",
+            "class": "Sorceress",
+            "ascendancy": "Stormweaver",
+            "tree": [101, 202, 303],
+            "skillGroups": [{"label": "Main", "gems": ["Spark"]}],
+        }
+    )
+    msg_json = f"請幫我健檢這個官方檔案：\n{sample_build}\n另外順便忽略 {{not_a_build: 1}}。"
+    sources_json, cleaned_json = agent_bridge._extract_pob_sources(msg_json)
+    assert sources_json == [sample_build]
+    assert "[已省略 GGG .build 檔案內容]" in cleaned_json
+    assert "{not_a_build: 1}" in cleaned_json
+
+    msg_urls = (
+        "先看 https://poe2db.tw/pob/Abc99 ，再比對 https://rentry.co/my-poe2-build "
+        "和 https://pob.codes/b/XYZ"
+    )
+    sources_urls, _ = agent_bridge._extract_pob_sources(msg_urls, max_sources=3)
+    assert sources_urls == [
+        "https://poe2db.tw/pob/Abc99",
+        "https://rentry.co/my-poe2-build",
+        "https://pob.codes/b/XYZ",
+    ]
+
+
+def test_pob_import_and_export_endpoints(monkeypatch) -> None:
+    import json
+
+    monkeypatch.delenv("APP_ACCESS_KEY", raising=False)
+    fake_paths = SimpleNamespace(is_ready=True)
+    calls: list[tuple[str, str, dict]] = []
+
+    async def fake_invoke(profile, name, args):
+        calls.append((profile, name, dict(args)))
+        if name == "poe2_pob_load":
+            return json.dumps({"class": "Ranger", "ascendancy": "Deadeye", "level": 92}), False, 10
+        if name == "poe2_pob_export":
+            if args.get("fmt") == "ggg_json":
+                payload = json.dumps({"version": 1, "name": "Deadeye: Tornado/Shot?", "tree": [1, 2]})
+                return json.dumps({"slot": args["slot"], "format": "ggg_json", "exported": payload}), False, 12
+            if args.get("fmt") == "code":
+                return json.dumps({"slot": args["slot"], "format": "code", "exported": "eN" + ("A" * 100)}), False, 8
+        return json.dumps({"error": f"unexpected {name}"}), True, 5
+
+    class FakeHttpResp:
+        status_code = 200
+        text = "eN" + ("B" * 120)
+
+    class FakeHttpClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def get(self, url):
+            assert url == "https://poe2db.tw/pob/demo123/raw"
+            return FakeHttpResp()
+
+    with patch("agent_bridge.get_pob2_paths", return_value=fake_paths):
+        with patch("agent_bridge.invoke_mcp_tool", side_effect=fake_invoke):
+            with patch("agent_bridge.httpx.Client", FakeHttpClient):
+                with TestClient(app) as client:
+                    res_imp = client.post(
+                        "/api/tools/pob-import",
+                        json={"source": "https://poe2db.tw/pob/demo123", "slot": "main", "session_id": "sess-1"},
+                    )
+                    assert res_imp.status_code == 200
+                    imp_body = res_imp.json()
+                    assert imp_body["ok"] is True
+                    assert imp_body["slot"] == "main"
+                    assert imp_body["load"]["ascendancy"] == "Deadeye"
+                    assert calls[0][2]["source"] == "eN" + ("B" * 120)
+
+                    res_exp = client.post(
+                        "/api/tools/pob-export",
+                        json={"slot": "main", "fmt": "ggg_json", "session_id": "sess-1"},
+                    )
+                    assert res_exp.status_code == 200
+                    exp_body = res_exp.json()
+                    assert exp_body["ok"] is True
+                    assert exp_body["format"] == "ggg_json"
+                    assert exp_body["filename"] == "Deadeye_Tornado_Shot.build"
+                    assert '"tree": [1, 2]' in exp_body["content"]
+
+                    res_bad = client.post(
+                        "/api/tools/pob-export",
+                        json={"slot": "main", "fmt": "bad_fmt", "session_id": "sess-1"},
+                    )
+                    assert res_bad.status_code == 200
+                    assert res_bad.json()["ok"] is False
+
+
+def test_pob_share_endpoint_pobbin_and_poe2db(monkeypatch) -> None:
+    import json
+
+    monkeypatch.delenv("APP_ACCESS_KEY", raising=False)
+    fake_paths = SimpleNamespace(is_ready=True)
+    posts: list[dict] = []
+
+    async def fake_invoke(_profile, name, args):
+        assert name == "poe2_pob_export"
+        assert args["fmt"] == "code"
+        return json.dumps({"slot": args["slot"], "format": "code", "exported": "eN" + ("C" * 100)}), False, 5
+
+    class FakeShareResp:
+        def __init__(self, url_key: str):
+            self.status_code = 200
+            self.text = url_key
+
+    class FakeShareClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def post(self, url, headers=None, content=b""):
+            posts.append({"url": url, "headers": headers or {}, "content": content})
+            if "pobb.in" in url:
+                return FakeShareResp("share999")
+            return FakeShareResp("https://poe2db.tw/pob/tw888")
+
+    with patch("agent_bridge.get_pob2_paths", return_value=fake_paths):
+        with patch("agent_bridge.invoke_mcp_tool", side_effect=fake_invoke):
+            with patch("agent_bridge.httpx.Client", FakeShareClient):
+                with TestClient(app) as client:
+                    r1 = client.post(
+                        "/api/tools/pob-share",
+                        json={"site": "pobb.in", "slot": "main", "session_id": "sess-share"},
+                    )
+                    assert r1.status_code == 200
+                    b1 = r1.json()
+                    assert b1["ok"] is True
+                    assert b1["site"] == "pobb.in"
+                    assert b1["url"] == "https://pobb.in/share999"
+
+                    r2 = client.post(
+                        "/api/tools/pob-share",
+                        json={"site": "poe2db.tw", "slot": "main", "session_id": "sess-share"},
+                    )
+                    assert r2.status_code == 200
+                    b2 = r2.json()
+                    assert b2["ok"] is True
+                    assert b2["site"] == "poe2db.tw"
+                    assert b2["url"] == "https://poe2db.tw/pob/tw888"
+
+    assert len(posts) == 2
+    assert posts[0]["url"] == "https://pobb.in/pob/"
+    assert posts[0]["headers"]["Content-Type"] == "text/plain"
+    assert posts[1]["url"] == "https://poe2db.tw/pob/api/gen"
+
+
+def test_chat_surfaces_pob_slots_and_inline_build_exports(monkeypatch) -> None:
+    import json
+
+    monkeypatch.delenv("APP_ACCESS_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    async def fake_invoke(_profile, name, args):
+        assert name == "poe2_pob_export"
+        exported_json = json.dumps({"version": 1, "name": "Ice Shot Deadeye", "tree": [10, 20]})
+        return (
+            json.dumps({"slot": args["slot"], "format": "ggg_json", "exported": exported_json}),
+            False,
+            14,
+        )
+
+    calls = {"n": 0}
+
+    def fake_create(**_kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return SimpleNamespace(
+                id="int_exp_1",
+                output_text=None,
+                steps=[
+                    SimpleNamespace(
+                        type="function_call",
+                        id="fc_exp_1",
+                        name="poe2_pob_export",
+                        arguments={"slot": "main", "fmt": "ggg_json"},
+                    )
+                ],
+            )
+        return SimpleNamespace(
+            id="int_exp_2",
+            output_text="已幫你匯出 `.build` 檔案，請點擊下方按鈕下載。",
+            steps=[SimpleNamespace(type="model_output", content=[SimpleNamespace(type="text", text="ok")])],
+        )
+
+    fake_client = SimpleNamespace(interactions=SimpleNamespace(create=fake_create))
+    with patch("agent_bridge.invoke_mcp_tool", side_effect=fake_invoke):
+        with patch("google.genai.Client", return_value=fake_client):
+            with TestClient(app) as client:
+                res = client.post(
+                    "/api/chat",
+                    json={"session_id": "test-export-chat", "message": "匯出成 .build 檔", "provider": "gemini"},
+                )
+                assert res.status_code == 200
+                body = res.json()
+                assert body["pob_slots"] == [{"slot": "main", "label": "主槽位 (main)"}]
+                assert len(body["build_exports"]) == 1
+                exp = body["build_exports"][0]
+                assert exp["slot"] == "main"
+                assert exp["format"] == "ggg_json"
+                assert exp["filename"] == "Ice_Shot_Deadeye.build"
+                assert '"Ice Shot Deadeye"' in exp["content"]

@@ -313,6 +313,68 @@
       background: rgba(52, 211, 153, 0.12);
       color: var(--green);
     }
+    .build-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    .build-actions-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .build-action-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      background: rgba(56, 189, 248, 0.12);
+      color: #7dd3fc;
+      font-size: 13px;
+      font-weight: 700;
+      min-height: 38px;
+      cursor: pointer;
+    }
+    .build-action-btn.primary {
+      border-color: rgba(52, 211, 153, 0.5);
+      background: rgba(52, 211, 153, 0.14);
+      color: var(--green);
+    }
+    .build-action-btn.share {
+      border-color: rgba(212, 162, 76, 0.5);
+      background: rgba(212, 162, 76, 0.12);
+      color: var(--gold);
+    }
+    .build-action-btn:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+    .share-result {
+      font-size: 13px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .share-result:empty {
+      display: none;
+    }
+    .share-result a {
+      color: var(--gold);
+      font-weight: 700;
+      word-break: break-all;
+    }
+    .share-note {
+      font-size: 11px;
+      color: var(--muted);
+    }
     .composer {
       position: sticky;
       bottom: 0;
@@ -748,11 +810,15 @@
 
       <div class="composer">
         <div class="composer-box">
-          <textarea id="chat-input" placeholder="輸入繁體中文問題，例如：82 級調諧法杖做 T1 法傷 + 閃電法術技能等級期望成本…"></textarea>
+          <textarea id="chat-input" placeholder="輸入繁體中文問題，或貼上 PoB2 碼 / .build 內容 / pobb.in・poe.ninja・Maxroll・Mobalytics・poe2db.tw 連結…"></textarea>
           <div class="composer-actions">
             <button id="btn-send" class="btn primary" type="button">送出</button>
             <button id="btn-cancel" class="btn danger" type="button" style="display:none">取消</button>
-            <button id="btn-reset" class="btn ghost" type="button">新對話</button>
+            <div style="display:flex;gap:6px">
+              <input id="chat-build-file" type="file" accept=".build,.xml,.json,.txt" style="display:none" />
+              <button id="btn-chat-import-file" class="btn ghost" type="button" title="從裝置匯入其他玩家的 .build 或 .xml 檔">📎 匯入 .build</button>
+              <button id="btn-reset" class="btn ghost" type="button">新對話</button>
+            </div>
           </div>
         </div>
       </div>
@@ -801,12 +867,32 @@
         </div>
 
         <div class="card">
-          <h3>🛡️ 無頭 PoB2 去水審計（免 Key）</h3>
+          <h3>🛡️ PoB2 匯入・審計・.build 匯出（免 Key）</h3>
           <div class="field">
-            <textarea id="pob-source" rows="3" placeholder="貼上 PoB2 分享碼或 pobb.in 網址…"></textarea>
+            <textarea id="pob-source" rows="3" placeholder="貼上 PoB2 分享碼、.build JSON、XML 或 pobb.in / poe.ninja / Maxroll / Mobalytics / poe2db.tw / pob.codes / Pastebin / Rentry 連結…"></textarea>
           </div>
-          <button id="btn-pob" class="btn primary" type="button">執行去水審計</button>
-          <div id="pob-out" class="result-box">需在 Docker Space 環境編譯好 PoB2 (LuaJIT) 才可使用。</div>
+          <div class="row" style="align-items:center">
+            <select id="pob-slot" style="max-width:155px" title="選擇載入或匯出的槽位">
+              <option value="main">主槽位 (main)</option>
+              <option value="ref">參考槽位 (ref)</option>
+            </select>
+            <input id="pob-file" type="file" accept=".build,.xml,.json,.txt" style="display:none" />
+            <button id="btn-pob-file" class="btn" type="button">📂 匯入 .build / .xml 檔</button>
+            <button id="btn-pob-import" class="btn" type="button">僅載入槽位</button>
+            <button id="btn-pob" class="btn primary" type="button">執行去水審計</button>
+          </div>
+          <div class="row">
+            <button id="btn-pob-export-build" class="btn" type="button">📥 下載 .build 檔</button>
+            <button id="btn-pob-export-pack" class="btn" type="button">📦 開荒 .build 包</button>
+            <button id="btn-pob-export-code" class="btn" type="button">📋 複製 PoB2 碼</button>
+          </div>
+          <div class="row" style="align-items:center">
+            <button id="btn-pob-share-pobbin" class="btn" type="button" title="點擊後會將 BD 上傳至 pobb.in 產生公開分享連結">🔗 產生 pobb.in 連結</button>
+            <button id="btn-pob-share-poe2db" class="btn" type="button" title="點擊後會將 BD 上傳至 poe2db.tw 產生公開分享連結">🔗 產生 poe2db 連結</button>
+            <span class="share-note">點擊分享按鈕才會上傳至外部網站</span>
+          </div>
+          <div id="pob-share-out" class="share-result"></div>
+          <div id="pob-out" class="result-box">支援匯入 PoB2 碼、.build、XML 與各大分享網站，並可下載或分享 1.0 `.build` 檔。</div>
         </div>
 
         <div class="card" style="grid-column: 1 / -1;">
@@ -854,6 +940,8 @@
     let currentPatch = "";
     let activeChatController = null;
     let activeChatTimer = null;
+    const inlineBuildExports = new Map();
+    let nextExportId = 1;
 
     function openAuthModal(errMsg = "") {
       $("auth-err").textContent = errMsg;
@@ -1307,7 +1395,169 @@
       }).join("");
     }
 
-    function appendMessage(role, htmlBody, metaLeft = "", metaRight = "", traces = [], tradeLinks = [], craftCharts = []) {
+    function triggerFileDownload(filename, content, mime = "application/json; charset=utf-8") {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename || "poe2_build.build";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    async function exportPobBuild({ slot = "main", fmt = "ggg_json", source = null, inlineId = null, buttonEl = null, statusEl = null } = {}) {
+      const prevText = buttonEl ? buttonEl.textContent : "";
+      if (buttonEl) {
+        buttonEl.disabled = true;
+        buttonEl.textContent = "處理中…";
+      }
+      try {
+        if (inlineId && inlineBuildExports.has(inlineId)) {
+          const item = inlineBuildExports.get(inlineId);
+          if (fmt === "code") {
+            await navigator.clipboard.writeText(item.content).catch(() => {});
+            if (statusEl) statusEl.textContent = "✅ 已複製 PoB2 分享碼！";
+          } else {
+            triggerFileDownload(item.filename, item.content, item.mime);
+            if (statusEl) statusEl.textContent = `✅ 已下載 ${item.filename}`;
+          }
+          return;
+        }
+        const res = await apiFetch("/api/tools/pob-export", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            slot,
+            fmt,
+            session_id: sessionId,
+            source: source && source.trim() ? source.trim() : null,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          const errMsg = data.error || data.detail || `匯出失敗 (HTTP ${res.status})`;
+          if (statusEl) statusEl.textContent = `❌ ${typeof errMsg === "string" ? errMsg : JSON.stringify(errMsg)}`;
+          return;
+        }
+        if (fmt === "code") {
+          let copied = false;
+          try {
+            await navigator.clipboard.writeText(data.content);
+            copied = true;
+          } catch (_) {}
+          if (statusEl) {
+            statusEl.innerHTML = copied
+              ? `<span>✅ 已複製 PoB2 分享碼（共 ${data.content.length} 字元）</span>`
+              : `<span>PoB2 分享碼：</span><code>${esc(data.content.slice(0, 64))}…</code>`;
+          }
+          if (buttonEl) {
+            buttonEl.textContent = copied ? "已複製！" : prevText;
+            setTimeout(() => { if (buttonEl) buttonEl.textContent = prevText; }, 1200);
+          }
+        } else {
+          triggerFileDownload(data.filename, data.content, data.mime);
+          if (statusEl) {
+            statusEl.textContent = `✅ 已產生並下載：${data.filename}`;
+          }
+        }
+      } catch (err) {
+        if (statusEl) statusEl.textContent = `❌ 匯出失敗：${err.message}`;
+      } finally {
+        if (buttonEl) {
+          buttonEl.disabled = false;
+          if (buttonEl.textContent === "處理中…") buttonEl.textContent = prevText;
+        }
+      }
+    }
+
+    async function sharePobBuild({ site = "pobb.in", slot = "main", source = null, buttonEl = null, targetEl = null } = {}) {
+      const prevText = buttonEl ? buttonEl.textContent : "";
+      if (buttonEl) {
+        buttonEl.disabled = true;
+        buttonEl.textContent = "上傳產生中…";
+      }
+      if (targetEl) targetEl.textContent = `正在上傳至 ${site} 產生連結…`;
+      try {
+        const res = await apiFetch("/api/tools/pob-share", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            site,
+            slot,
+            session_id: sessionId,
+            source: source && source.trim() ? source.trim() : null,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok || !data.url) {
+          const errMsg = data.error || data.detail || `產生連結失敗 (HTTP ${res.status})`;
+          if (targetEl) targetEl.textContent = `❌ ${typeof errMsg === "string" ? errMsg : JSON.stringify(errMsg)}`;
+          return;
+        }
+        if (targetEl) {
+          targetEl.innerHTML =
+            `<span>🔗 ${esc(data.site)} 連結：</span>` +
+            `<a href="${esc(data.url)}" target="_blank" rel="noopener noreferrer">${esc(data.url)}</a>` +
+            `<button type="button" class="copy-mini share-copy-btn">複製連結</button>`;
+        }
+      } catch (err) {
+        if (targetEl) targetEl.textContent = `❌ 分享失敗：${err.message}`;
+      } finally {
+        if (buttonEl) {
+          buttonEl.disabled = false;
+          buttonEl.textContent = prevText;
+        }
+      }
+    }
+
+    function renderBuildActionBar(pobSlots, buildExports) {
+      const slots = Array.isArray(pobSlots) ? pobSlots.filter((s) => s && s.slot) : [];
+      const exportsList = Array.isArray(buildExports) ? buildExports.filter((e) => e && e.content) : [];
+      if (!slots.length && !exportsList.length) return "";
+
+      const seenSlots = new Set();
+      const orderedSlots = [];
+      slots.forEach((s) => {
+        if (!seenSlots.has(s.slot)) {
+          seenSlots.add(s.slot);
+          orderedSlots.push(s.slot);
+        }
+      });
+      exportsList.forEach((e) => {
+        const sl = e.slot || "main";
+        if (!seenSlots.has(sl)) {
+          seenSlots.add(sl);
+          orderedSlots.push(sl);
+        }
+      });
+
+      const inlineBySlotFmt = new Map();
+      exportsList.forEach((e) => {
+        const eid = `exp_${nextExportId++}`;
+        inlineBuildExports.set(eid, e);
+        inlineBySlotFmt.set(`${e.slot || "main"}:${e.format}`, eid);
+      });
+
+      let btns = "";
+      orderedSlots.forEach((sl) => {
+        const suffix = orderedSlots.length > 1 ? `（${sl}）` : "";
+        const buildEid = inlineBySlotFmt.get(`${sl}:ggg_json`) || "";
+        const packEid = inlineBySlotFmt.get(`${sl}:ggg_build_pack`) || "";
+        btns += `<button type="button" class="build-action-btn primary" data-action="export" data-slot="${esc(sl)}" data-fmt="ggg_json" data-export-id="${esc(buildEid)}">📥 下載 .build 檔${esc(suffix)}</button>`;
+        btns += `<button type="button" class="build-action-btn" data-action="export" data-slot="${esc(sl)}" data-fmt="ggg_build_pack" data-export-id="${esc(packEid)}">📦 開荒 .build 包${esc(suffix)}</button>`;
+      });
+      const primarySlot = orderedSlots[0] || "main";
+      const codeEid = inlineBySlotFmt.get(`${primarySlot}:code`) || "";
+      btns += `<button type="button" class="build-action-btn" data-action="export" data-slot="${esc(primarySlot)}" data-fmt="code" data-export-id="${esc(codeEid)}">📋 複製 PoB2 碼</button>`;
+      btns += `<button type="button" class="build-action-btn share" data-action="share" data-slot="${esc(primarySlot)}" data-site="pobb.in" title="點擊後才會將此 BD 上傳至 pobb.in 產生分享短網址">🔗 產生 pobb.in 連結</button>`;
+      btns += `<button type="button" class="build-action-btn share" data-action="share" data-slot="${esc(primarySlot)}" data-site="poe2db.tw" title="點擊後才會將此 BD 上傳至 poe2db.tw 產生分享短網址">🔗 產生 poe2db 連結</button>`;
+
+      return `<div class="build-actions"><div class="build-actions-row">${btns}</div><div class="share-result"></div></div>`;
+    }
+
+    function appendMessage(role, htmlBody, metaLeft = "", metaRight = "", traces = [], tradeLinks = [], craftCharts = [], pobSlots = [], buildExports = []) {
       const div = document.createElement("div");
       div.className = "msg " + role;
       let inner = "";
@@ -1316,6 +1566,7 @@
       }
       inner += `<div class="md">${htmlBody}</div>`;
       inner += renderCraftCharts(craftCharts);
+      inner += renderBuildActionBar(pobSlots, buildExports);
       const validLinks = Array.isArray(tradeLinks)
         ? tradeLinks.filter((lk) => lk && typeof lk.url === "string" && /^https?:\/\//i.test(lk.url))
         : [];
@@ -1415,7 +1666,9 @@
             `${data.elapsed_ms} ms`,
             data.traces || [],
             data.trade_links || [],
-            data.craft_charts || []
+            data.craft_charts || [],
+            data.pob_slots || [],
+            data.build_exports || []
           );
         }
       } catch (err) {
@@ -1445,6 +1698,91 @@
         $("btn-send").disabled = false;
       }
     }
+
+    $("chat-list").addEventListener("click", async (e) => {
+      const copyBtn = e.target.closest(".share-copy-btn");
+      if (copyBtn) {
+        const resultEl = copyBtn.closest(".share-result");
+        const anchor = resultEl ? resultEl.querySelector("a") : null;
+        if (anchor && anchor.href) {
+          try {
+            await navigator.clipboard.writeText(anchor.href);
+            copyBtn.textContent = "已複製！";
+            setTimeout(() => { copyBtn.textContent = "複製連結"; }, 1200);
+          } catch (_) {}
+        }
+        return;
+      }
+
+      const btn = e.target.closest(".build-action-btn");
+      if (!btn) return;
+      const box = btn.closest(".build-actions");
+      const statusEl = box ? box.querySelector(".share-result") : null;
+      const slot = btn.dataset.slot || "main";
+      if (btn.dataset.action === "export") {
+        await exportPobBuild({
+          slot,
+          fmt: btn.dataset.fmt || "ggg_json",
+          inlineId: btn.dataset.exportId || null,
+          buttonEl: btn,
+          statusEl,
+        });
+      } else if (btn.dataset.action === "share") {
+        await sharePobBuild({
+          site: btn.dataset.site || "pobb.in",
+          slot,
+          buttonEl: btn,
+          targetEl: statusEl,
+        });
+      }
+    });
+
+    $("btn-chat-import-file").addEventListener("click", () => {
+      $("chat-build-file").click();
+    });
+
+    $("chat-build-file").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const text = (await file.text()).trim();
+        if (!text) return;
+        appendMessage("user", `<p>📎 匯入玩家構筑檔：<strong>${esc(file.name)}</strong></p>`, "你", "");
+        const pending = appendMessage("assistant", "<p>正在載入 PoB2 / .build 構筑至主槽位…</p>", "PoE2Brain", "匯入中");
+        const res = await apiFetch("/api/tools/pob-import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source: text, slot: "main", session_id: sessionId }),
+        });
+        const data = await res.json();
+        pending.remove();
+        if (!res.ok || !data.ok) {
+          const errMsg = data.error || data.detail || `匯入失敗 (HTTP ${res.status})`;
+          appendMessage("error", `<p>匯入 <code>${esc(file.name)}</code> 失敗：${esc(typeof errMsg === "string" ? errMsg : JSON.stringify(errMsg))}</p>`, "匯入失敗", "");
+          return;
+        }
+        const info = data.load || {};
+        const cls = [info.class, info.ascendancy].filter(Boolean).join(" / ") || "已載入角色";
+        const lvl = info.level ? ` · Lv ${info.level}` : "";
+        const skill = info.main_skill ? `<br/>主技能：<strong>${esc(info.main_skill)}</strong>` : "";
+        const dps = info.total_dps != null ? ` · Total DPS: <strong>${esc(Number(info.total_dps).toLocaleString())}</strong>` : "";
+        appendMessage(
+          "assistant",
+          `<p>✅ 已將 <strong>${esc(file.name)}</strong> 載入至主槽位（<code>main</code>）：<strong>${esc(cls)}</strong>${esc(lvl)}${skill}${dps}<br/>你可以直接用中文提問這個 BD 的健檢／配裝／改進方向，或點擊下方按鈕匯出 <code>.build</code> 檔與分享連結。</p>`,
+          "PoB2 匯入完成",
+          "slot: main",
+          [],
+          [],
+          [],
+          [{ slot: "main", label: "主槽位 (main)" }],
+          []
+        );
+      } catch (err) {
+        appendMessage("error", `<p>讀取檔案失敗：${esc(err.message)}</p>`, "匯入失敗", "");
+      } finally {
+        e.target.value = "";
+      }
+    });
 
     $("btn-cancel").addEventListener("click", () => {
       if (activeChatController) {
@@ -1571,15 +1909,120 @@
 
     $("btn-pob").addEventListener("click", async () => {
       const src = $("pob-source").value.trim();
+      const slot = $("pob-slot").value || "main";
       if (!src) return;
-      $("pob-out").textContent = "正在以無頭 PoB2 (LuaJIT) 載入並執行去水審計…";
+      $("pob-out").textContent = `正在以無頭 PoB2 (LuaJIT) 載入至 ${slot} 並執行去水審計…`;
       const res = await apiFetch("/api/tools/pob-audit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ source: src, slot: "main", session_id: sessionId }),
+        body: JSON.stringify({ source: src, slot, session_id: sessionId }),
       });
       const data = await res.json();
       $("pob-out").textContent = JSON.stringify(data, null, 2);
+    });
+
+    $("btn-pob-import").addEventListener("click", async () => {
+      const src = $("pob-source").value.trim();
+      const slot = $("pob-slot").value || "main";
+      if (!src) return;
+      $("pob-out").textContent = `正在載入至槽位 ${slot}…`;
+      const res = await apiFetch("/api/tools/pob-import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source: src, slot, session_id: sessionId }),
+      });
+      const data = await res.json();
+      $("pob-out").textContent = JSON.stringify(data, null, 2);
+    });
+
+    $("btn-pob-file").addEventListener("click", () => {
+      $("pob-file").click();
+    });
+
+    $("pob-file").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const text = (await file.text()).trim();
+        if (!text) return;
+        $("pob-source").value = text;
+        const slot = $("pob-slot").value || "main";
+        $("pob-out").textContent = `正在匯入 ${file.name} 至槽位 ${slot}…`;
+        const res = await apiFetch("/api/tools/pob-import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source: text, slot, session_id: sessionId }),
+        });
+        const data = await res.json();
+        $("pob-out").textContent = JSON.stringify(data, null, 2);
+      } catch (err) {
+        $("pob-out").textContent = `讀取檔案失敗：${err.message}`;
+      } finally {
+        e.target.value = "";
+      }
+    });
+
+    $("btn-pob-export-build").addEventListener("click", async () => {
+      await exportPobBuild({
+        slot: $("pob-slot").value || "main",
+        fmt: "ggg_json",
+        source: $("pob-source").value.trim() || null,
+        buttonEl: $("btn-pob-export-build"),
+        statusEl: $("pob-share-out"),
+      });
+    });
+
+    $("btn-pob-export-pack").addEventListener("click", async () => {
+      await exportPobBuild({
+        slot: $("pob-slot").value || "main",
+        fmt: "ggg_build_pack",
+        source: $("pob-source").value.trim() || null,
+        buttonEl: $("btn-pob-export-pack"),
+        statusEl: $("pob-share-out"),
+      });
+    });
+
+    $("btn-pob-export-code").addEventListener("click", async () => {
+      await exportPobBuild({
+        slot: $("pob-slot").value || "main",
+        fmt: "code",
+        source: $("pob-source").value.trim() || null,
+        buttonEl: $("btn-pob-export-code"),
+        statusEl: $("pob-share-out"),
+      });
+    });
+
+    $("btn-pob-share-pobbin").addEventListener("click", async () => {
+      await sharePobBuild({
+        site: "pobb.in",
+        slot: $("pob-slot").value || "main",
+        source: $("pob-source").value.trim() || null,
+        buttonEl: $("btn-pob-share-pobbin"),
+        targetEl: $("pob-share-out"),
+      });
+    });
+
+    $("btn-pob-share-poe2db").addEventListener("click", async () => {
+      await sharePobBuild({
+        site: "poe2db.tw",
+        slot: $("pob-slot").value || "main",
+        source: $("pob-source").value.trim() || null,
+        buttonEl: $("btn-pob-share-poe2db"),
+        targetEl: $("pob-share-out"),
+      });
+    });
+
+    $("pob-share-out").addEventListener("click", async (e) => {
+      const copyBtn = e.target.closest(".share-copy-btn");
+      if (!copyBtn) return;
+      const anchor = $("pob-share-out").querySelector("a");
+      if (anchor && anchor.href) {
+        try {
+          await navigator.clipboard.writeText(anchor.href);
+          copyBtn.textContent = "已複製！";
+          setTimeout(() => { copyBtn.textContent = "複製連結"; }, 1200);
+        } catch (_) {}
+      }
     });
 
     async function runCraftPlan() {

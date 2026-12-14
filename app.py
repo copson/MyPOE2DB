@@ -78,7 +78,7 @@ async def access_key_guard(request: Request, call_next):
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(..., min_length=1, max_length=200000)
+    message: str = Field(..., min_length=1, max_length=500000)
     session_id: str | None = None
     provider: str | None = None
     model: str | None = None
@@ -105,9 +105,31 @@ class RegexRequest(BaseModel):
 
 
 class PobAuditRequest(BaseModel):
-    source: str = Field(..., min_length=4, max_length=200000)
+    source: str = Field(..., min_length=4, max_length=500000)
     slot: str = Field(default="main", min_length=1, max_length=24)
     session_id: str | None = None
+
+
+class PobImportRequest(BaseModel):
+    source: str = Field(..., min_length=4, max_length=500000)
+    slot: str = Field(default="main", min_length=1, max_length=24)
+    session_id: str | None = None
+
+
+class PobExportRequest(BaseModel):
+    slot: str = Field(default="main", min_length=1, max_length=24)
+    fmt: str = Field(default="ggg_json", min_length=2, max_length=32)
+    session_id: str | None = None
+    source: str | None = Field(default=None, max_length=500000)
+    filename: str | None = Field(default=None, max_length=120)
+
+
+class PobShareRequest(BaseModel):
+    site: str = Field(default="pobb.in", min_length=2, max_length=32)
+    slot: str = Field(default="main", min_length=1, max_length=24)
+    session_id: str | None = None
+    source: str | None = Field(default=None, max_length=500000)
+    code: str | None = Field(default=None, max_length=500000)
 
 
 class BaseInspectRequest(BaseModel):
@@ -219,6 +241,37 @@ async def tools_pob_audit(req: PobAuditRequest) -> dict[str, Any]:
         req.source,
         slot=req.slot,
         session_id=req.session_id,
+    )
+
+
+@app.post("/api/tools/pob-import")
+async def tools_pob_import(req: PobImportRequest) -> dict[str, Any]:
+    return await agent_bridge.direct_pob_import(
+        req.source,
+        slot=req.slot,
+        session_id=req.session_id,
+    )
+
+
+@app.post("/api/tools/pob-export")
+async def tools_pob_export(req: PobExportRequest) -> dict[str, Any]:
+    return await agent_bridge.direct_pob_export(
+        slot=req.slot,
+        fmt=req.fmt,
+        session_id=req.session_id,
+        source=req.source,
+        filename=req.filename,
+    )
+
+
+@app.post("/api/tools/pob-share")
+async def tools_pob_share(req: PobShareRequest) -> dict[str, Any]:
+    return await agent_bridge.direct_pob_share(
+        site=req.site,
+        slot=req.slot,
+        session_id=req.session_id,
+        source=req.source,
+        code=req.code,
     )
 
 
