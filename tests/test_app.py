@@ -985,6 +985,8 @@ def test_mcp_tool_timeout_releases_lock_cleanly(monkeypatch) -> None:
         assert 'id="btn-pob-export-build"' in home.text
         assert 'id="btn-pob-share-pobbin"' in home.text
         assert 'id="btn-pob-share-poe2db"' in home.text
+        assert 'class="composer-sub-actions"' in home.text
+        assert "@media (max-width: 680px)" in home.text
 
 
 def test_share_site_download_url_resolution() -> None:

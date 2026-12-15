@@ -390,18 +390,103 @@
     }
     .composer textarea {
       flex: 1;
-      min-height: 52px;
+      min-width: 0;
+      min-height: 64px;
       max-height: 180px;
       padding: 12px 14px;
       border-radius: 14px;
       border: 1px solid var(--border);
       background: var(--surface);
+      line-height: 1.5;
       resize: vertical;
     }
     .composer-actions {
       display: flex;
       flex-direction: column;
       gap: 8px;
+    }
+    .composer-sub-actions {
+      display: flex;
+      gap: 6px;
+    }
+    @media (max-width: 680px) {
+      .topbar {
+        position: static;
+        padding: 8px 12px;
+      }
+      .topbar-row {
+        gap: 6px;
+      }
+      .brand {
+        font-size: 16px;
+      }
+      .badges {
+        gap: 6px;
+      }
+      .topbar .pill {
+        padding: 3px 8px;
+        font-size: 11px;
+      }
+      .topbar .btn {
+        min-height: 36px;
+        padding: 6px 10px;
+        font-size: 13px;
+      }
+      .league-select {
+        min-height: 34px;
+        padding: 4px 10px;
+        font-size: 12px;
+        max-width: 100%;
+      }
+      .tabs {
+        margin-top: 8px;
+        padding: 0 12px;
+        gap: 8px;
+      }
+      .tab-btn {
+        min-height: 40px;
+        font-size: 14px;
+      }
+      main {
+        padding: 10px 12px 16px;
+      }
+      .composer {
+        padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
+      }
+      .composer-box {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+      }
+      .composer textarea {
+        width: 100%;
+        min-height: 76px;
+        padding: 10px 12px;
+        font-size: 16px;
+        line-height: 1.5;
+      }
+      .composer-actions {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .composer-sub-actions {
+        order: 1;
+      }
+      .composer-sub-actions .btn {
+        min-height: 40px;
+        padding: 8px 10px;
+        font-size: 13px;
+        white-space: nowrap;
+      }
+      .composer-actions > #btn-send,
+      .composer-actions > #btn-cancel {
+        order: 2;
+        min-height: 40px;
+        min-width: 92px;
+        padding: 8px 18px;
+      }
     }
 
     /* Direct Toolbox */
@@ -814,7 +899,7 @@
           <div class="composer-actions">
             <button id="btn-send" class="btn primary" type="button">送出</button>
             <button id="btn-cancel" class="btn danger" type="button" style="display:none">取消</button>
-            <div style="display:flex;gap:6px">
+            <div class="composer-sub-actions">
               <input id="chat-build-file" type="file" accept=".build,.xml,.json,.txt" style="display:none" />
               <button id="btn-chat-import-file" class="btn ghost" type="button" title="從裝置匯入其他玩家的 .build 或 .xml 檔">📎 匯入 .build</button>
               <button id="btn-reset" class="btn ghost" type="button">新對話</button>
