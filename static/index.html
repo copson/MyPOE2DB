@@ -875,20 +875,11 @@
 
   <main>
     <section id="panel-chat" class="tab-panel active">
-      <div class="chips">
-        <button class="chip" type="button" data-prompt="我想拿 82 級「調諧法杖（Attuned Wand）」做 T1 法傷 + 閃電法術技能等級，市集成品賣 1200 崇高，幫我算目前版本精確期望成本和 p80 臉黑成本，告訴我該自己做還是直接買。">🪄 82 級調諧法杖做裝期望 / p80</button>
-        <button class="chip" type="button" data-prompt="PoE2 目前版本的能量護盾、被動格擋上限、偏斜減傷機制跟流放 1 有什麼不同？">🛡️ 能量護盾・格擋上限・偏斜</button>
-        <button class="chip" type="button" data-prompt="幫我找當前賽季冷門、不用時空衣、去水傷害高且移速快的 Top 3 黑馬 BD">🐎 當前賽季冷門高移速黑馬 BD</button>
-        <button class="chip" type="button" data-prompt="幫我產生 CI 能量護盾專用的 50 字以內異界引路石防翻車正則，並列出對應詞綴復活次數。">🗺️ CI 50 字引路石正則</button>
-        <button class="chip" type="button" data-prompt="幫我查目前賽季，5E 以內、適合 93 等的高 DPS 十字弓，列 5 把真實裝備並附上官方市集連結。">🏹 5E 查即時市集十字弓</button>
-      </div>
-
       <div id="chat-list" class="chat-list">
         <div class="msg assistant">
           <div class="msg-meta"><span>PoE2Brain 助手</span><span>繁體中文已啟用</span></div>
           <div class="md">
-            歡迎使用平板工作台！支援<strong>繁體中文提問</strong>、<strong>82 級做裝期望值 / p80 精算</strong>、<strong>真值規則查詢</strong>與<strong>無頭 PoB2 去水審計</strong>。<br/>
-            點上方範例問題即可開始，或切換到「🧰 免 API Key 工具箱」直接免金鑰查詢。
+            直接輸入問題，或貼上／匯入 PoB2 分享碼、<code>.build</code> 檔與角色連結即可開始分析；也可切換到「🧰 免 API Key 工具箱」免金鑰查詢與匯出。
           </div>
         </div>
       </div>
@@ -1892,10 +1883,6 @@
       sessionStorage.setItem(sessionKey, sessionId);
       $("chat-list").innerHTML = "";
       appendMessage("assistant", "<p>已開啟新對話。</p>", "PoE2Brain", "重設完成");
-    });
-
-    document.querySelectorAll(".chip[data-prompt]").forEach((btn) => {
-      btn.addEventListener("click", () => sendChat(btn.dataset.prompt));
     });
 
     // Direct toolbox handlers

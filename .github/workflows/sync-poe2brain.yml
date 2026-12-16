@@ -1,0 +1,101 @@
+name: Sync upstream poe2brain
+
+on:
+  schedule:
+    # 每日 06:00 台灣時間（22:00 UTC）自動檢查一次上游更新
+    - cron: "0 22 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "即使版本相同也強制更新並觸發 Cloud Run 重建"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-poe2brain
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check upstream poe2brain main
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          FULL_SHA="$(git ls-remote https://github.com/lifan-builds/poe2brain.git refs/heads/main | awk '{print $1}')"
+          if [[ ! "$FULL_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Failed to resolve upstream poe2brain main commit SHA"
+            exit 1
+          fi
+          SHORT_SHA="${FULL_SHA:0:7}"
+
+          VERSION="$(curl -fsSL https://raw.githubusercontent.com/lifan-builds/poe2brain/main/pyproject.toml \
+            | sed -nE 's/^version = "([^"]+)"/\1/p' | head -n 1)"
+          VERSION="${VERSION:-unknown}"
+
+          CURRENT_REV="$(sed -nE 's/^ARG POE2BRAIN_SYNC_REV=([0-9A-Za-z._-]+).*/\1/p' Dockerfile | head -n 1)"
+
+          echo "Upstream: v${VERSION} (${SHORT_SHA}), Current Dockerfile: ${CURRENT_REV}"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "current_rev=${CURRENT_REV}" >> "$GITHUB_OUTPUT"
+
+          FORCE="${{ inputs.force || 'false' }}"
+          if [[ "$CURRENT_REV" == "$SHORT_SHA" && "$FORCE" != "true" ]]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update Dockerfile and push
+        if: steps.check.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          NEW_REV="${{ steps.check.outputs.short_sha }}"
+          VERSION="${{ steps.check.outputs.version }}"
+          FORCE="${{ inputs.force || 'false' }}"
+          if [[ "$FORCE" == "true" && "${{ steps.check.outputs.current_rev }}" == "$NEW_REV" ]]; then
+            NEW_REV="${NEW_REV}-$(date -u +%Y%m%d%H%M)"
+          fi
+
+          python3 - "$NEW_REV" <<'PY'
+          import pathlib, re, sys
+          rev = sys.argv[1]
+          p = pathlib.Path("Dockerfile")
+          text = p.read_text(encoding="utf-8")
+          updated, n = re.subn(
+              r"^(ARG POE2BRAIN_SYNC_REV=)[^\r\n]+",
+              rf"\g<1>{rev}",
+              text,
+              count=1,
+              flags=re.M,
+          )
+          if n != 1:
+              raise SystemExit("Expected exactly 1 ARG POE2BRAIN_SYNC_REV line in Dockerfile")
+          p.write_text(updated, encoding="utf-8")
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Dockerfile
+          git commit -m "chore: sync poe2brain v${VERSION} (${NEW_REV})"
+          git push origin HEAD:main
+
+      - name: Summary
+        shell: bash
+        run: |
+          if [[ "${{ steps.check.outputs.changed }}" == "true" ]]; then
+            echo "已更新 Dockerfile 至 poe2brain v${{ steps.check.outputs.version }} (${{ steps.check.outputs.short_sha }})，Cloud Run 將自動重建。" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "目前已是最新 poe2brain v${{ steps.check.outputs.version }} (${{ steps.check.outputs.short_sha }})，無需重建。" >> "$GITHUB_STEP_SUMMARY"
+          fi
