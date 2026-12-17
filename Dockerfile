@@ -21,7 +21,7 @@ RUN useradd -m -u 1000 user
 WORKDIR /app
 
 # Bump POE2BRAIN_SYNC_REV (or upstream pyproject.toml version) to force-pull latest poe2brain main
-ARG POE2BRAIN_SYNC_REV=40d5994
+ARG POE2BRAIN_SYNC_REV=540420a
 ADD https://raw.githubusercontent.com/lifan-builds/poe2brain/main/pyproject.toml /tmp/poe2brain-pyproject.toml
 RUN echo "poe2brain_sync=${POE2BRAIN_SYNC_REV}" \
     && git clone --depth 1 https://github.com/lifan-builds/poe2brain.git /app/poe2brain \
@@ -42,6 +42,8 @@ RUN bash /app/poe2brain/scripts/bootstrap_pob2.sh \
 COPY --chown=user:user agent_bridge.py /app/agent_bridge.py
 COPY --chown=user:user app.py /app/app.py
 COPY --chown=user:user static /app/static
+
+RUN python -c "import asyncio, app, agent_bridge; agent_bridge.ensure_default_realm(); print('Startup OK:', agent_bridge.POE2_PATCH, len(asyncio.run(agent_bridge.get_tool_specs('core'))), len(asyncio.run(agent_bridge.get_tool_specs('full'))))"
 
 EXPOSE 7860 8080
 

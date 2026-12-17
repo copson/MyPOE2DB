@@ -23,7 +23,10 @@ from poe2brain.config import (
     normalize_league_name,
     set_game_realm,
 )
-from poe2brain.mcp_server import get_mcp_server
+try:
+    from poe2brain.mcp import get_mcp_server
+except ImportError:
+    from poe2brain.mcp_server import get_mcp_server  # type: ignore[no-redef]
 
 MAX_TOOL_ROUNDS = 8
 MAX_TOOL_OUTPUT_CHARS = 24_000
