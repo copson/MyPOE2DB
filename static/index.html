@@ -1842,9 +1842,13 @@
         const lvl = info.level ? ` · Lv ${info.level}` : "";
         const skill = info.main_skill ? `<br/>主技能：<strong>${esc(info.main_skill)}</strong>` : "";
         const dps = info.total_dps != null ? ` · Total DPS: <strong>${esc(Number(info.total_dps).toLocaleString())}</strong>` : "";
+        const skipped = Array.isArray(info.skipped_planner_items) ? info.skipped_planner_items : [];
+        const skippedHtml = skipped.length
+          ? `<br/><span style="color:var(--gold)">⚠️ 已自動略過與目前武器組不相容的規劃槽位：${skipped.map((s) => `${esc(s.slot)}（${esc(s.item)}）`).join("、")}；其餘天賦、技能與裝備皆已正常載入。</span>`
+          : "";
         appendMessage(
           "assistant",
-          `<p>✅ 已將 <strong>${esc(file.name)}</strong> 載入至主槽位（<code>main</code>）：<strong>${esc(cls)}</strong>${esc(lvl)}${skill}${dps}<br/>你可以直接用中文提問這個 BD 的健檢／配裝／改進方向，或點擊下方按鈕匯出 <code>.build</code> 檔與分享連結。</p>`,
+          `<p>✅ 已將 <strong>${esc(file.name)}</strong> 載入至主槽位（<code>main</code>）：<strong>${esc(cls)}</strong>${esc(lvl)}${skill}${dps}${skippedHtml}<br/>你可以直接用中文提問這個 BD 的健檢／配裝／改進方向，或點擊下方按鈕匯出 <code>.build</code> 檔與分享連結。</p>`,
           "PoB2 匯入完成",
           "slot: main",
           [],

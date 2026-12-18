@@ -1270,3 +1270,79 @@ def test_invoke_mcp_tool_dispatches_full_and_falls_back_on_unknown_tool() -> Non
         ("full", "poe2_custom"),
         ("core", "poe2_custom"),
     ]
+
+
+def test_pob_load_retries_ggg_build_skipping_unequippable_quiver_slot() -> None:
+    import json
+
+    build_doc = {
+        "version": 1,
+        "name": "Starter - [1.0] Fubgun Gas Arrow Shadow",
+        "class": "Shadow",
+        "passives": ["node_1", "node_2"],
+        "skills": [{"id": "gas_arrow"}],
+        "inventory_slots": [
+            {
+                "inventory_id": "Offhand1",
+                "slot_x": 0,
+                "additional_text": "<rare>{<b>{Imported Item\nPrimed Quiver}}\n",
+            },
+            {
+                "inventory_id": "Helm1",
+                "slot_x": 0,
+                "additional_text": "<rare>{<b>{Life Helm\nTwig Circlet}}\n",
+            },
+        ],
+    }
+    calls: list[str] = []
+
+    class FakeServer:
+        async def call_tool(self, name: str, args: dict):
+            assert name == "poe2_pob_load"
+            src = args["source"]
+            calls.append(src)
+            parsed = json.loads(src)
+            inv_ids = {entry["inventory_id"] for entry in parsed["inventory_slots"]}
+            if "Offhand1" in inv_ids:
+                return [
+                    SimpleNamespace(
+                        text=json.dumps(
+                            {
+                                "ok": False,
+                                "error": "Could not load planner build: Planner item 'Imported Item, Primed Quiver' cannot be equipped in Weapon 2",
+                                "error_type": "Pob2BridgeError",
+                            }
+                        )
+                    )
+                ]
+            return [
+                SimpleNamespace(
+                    text=json.dumps(
+                        {"class": "Shadow", "ascendancy": "", "level": 50, "main_skill": "Gas Arrow"}
+                    )
+                )
+            ]
+
+    with patch("agent_bridge.ensure_default_realm", return_value="international"):
+        with patch("agent_bridge.get_mcp_server", return_value=FakeServer()):
+            out, err, _ = asyncio.run(
+                agent_bridge.invoke_mcp_tool(
+                    "full",
+                    "poe2_pob_load",
+                    {"source": json.dumps(build_doc), "slot": "main", "lang": "zh"},
+                )
+            )
+
+    assert err is False
+    assert len(calls) == 2
+    retried_doc = json.loads(calls[1])
+    assert [s["inventory_id"] for s in retried_doc["inventory_slots"]] == ["Helm1"]
+    result = json.loads(out)
+    assert result["class"] == "Shadow"
+    assert result["skipped_planner_items"] == [
+        {
+            "slot": "Weapon 2",
+            "item": "Imported Item, Primed Quiver",
+            "note_preview": "<rare>{<b>{Imported Item\nPrimed Quiver}}",
+        }
+    ]

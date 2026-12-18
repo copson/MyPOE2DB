@@ -587,6 +587,90 @@ def _simplify_lookup_args(arguments: dict[str, Any]) -> dict[str, Any]:
     return updated
 
 
+_GGG_SLOT_TO_INVENTORY_KEY: dict[str, tuple[str, int]] = {
+    "Weapon 1": ("Weapon1", 0),
+    "Weapon 2": ("Offhand1", 0),
+    "Helmet": ("Helm1", 0),
+    "Body Armour": ("BodyArmour1", 0),
+    "Amulet": ("Amulet1", 0),
+    "Ring 1": ("Ring1", 0),
+    "Ring 2": ("Ring2", 0),
+    "Ring 3": ("Ring3", 0),
+    "Gloves": ("Gloves1", 0),
+    "Boots": ("Boots1", 0),
+    "Belt": ("Belt1", 0),
+    "Trinket": ("Trinket1", 0),
+    "Flask 1": ("Flask1", 0),
+    "Flask 2": ("Flask1", 1),
+    "Charm 1": ("Flask1", 2),
+    "Charm 2": ("Flask1", 3),
+    "Charm 3": ("Flask1", 4),
+    "Charm 4": ("Flask1", 5),
+    "Charm 5": ("Flask1", 6),
+    "Charm 6": ("Flask1", 7),
+    "Weapon 1 Swap": ("Weapon2", 0),
+    "Weapon 2 Swap": ("Offhand2", 0),
+    "Weapon 1 Set 3": ("Weapon3", 0),
+    "Weapon 2 Set 3": ("Offhand3", 0),
+}
+
+_PLANNER_EQUIP_ERR_RE = re.compile(
+    r"Planner item '([^']+)' cannot be equipped in ([A-Za-z0-9 ]+?)(?:[\"'\n\r.,;]|$)"
+)
+
+
+def _extract_planner_equip_conflict(text: str) -> tuple[str, str] | None:
+    parsed = _safe_json_loads(text)
+    target = (
+        str(parsed.get("error") or "")
+        if isinstance(parsed, dict) and parsed.get("error")
+        else text
+    )
+    m = _PLANNER_EQUIP_ERR_RE.search(target)
+    if not m:
+        return None
+    item_name = m.group(1).strip()
+    slot_name = m.group(2).strip()
+    if not item_name or not slot_name:
+        return None
+    return item_name, slot_name
+
+
+def _strip_ggg_planner_slot(source_json: str, slot_name: str) -> tuple[str, list[str]] | None:
+    inv_key = _GGG_SLOT_TO_INVENTORY_KEY.get(slot_name.strip())
+    if inv_key is None:
+        return None
+    doc = _safe_json_loads(source_json)
+    if not isinstance(doc, dict):
+        return None
+    target_id, target_x = inv_key
+    removed_notes: list[str] = []
+    removed_any = False
+    for field in ("inventory_slots", "items"):
+        entries = doc.get(field)
+        if not isinstance(entries, list):
+            continue
+        kept: list[Any] = []
+        for entry in entries:
+            if isinstance(entry, dict):
+                ent_id = str(entry.get("inventory_id") or "").strip()
+                try:
+                    ent_x = int(entry.get("slot_x") or 0)
+                except (TypeError, ValueError):
+                    ent_x = 0
+                if ent_id == target_id and ent_x == target_x:
+                    removed_any = True
+                    note = str(entry.get("additional_text") or "").strip()
+                    if note:
+                        removed_notes.append(note[:160])
+                    continue
+            kept.append(entry)
+        doc[field] = kept
+    if not removed_any:
+        return None
+    return json.dumps(doc, ensure_ascii=False), removed_notes
+
+
 async def invoke_mcp_tool(
     profile: str,
     name: str,
@@ -638,6 +722,46 @@ async def invoke_mcp_tool(
                 else:
                     raise
             text = _extract_mcp_payload(raw)
+
+            if (
+                name == "poe2_pob_load"
+                and isinstance(args.get("source"), str)
+                and args["source"].lstrip().startswith("{")
+            ):
+                current_source = args["source"]
+                skipped_items: list[dict[str, Any]] = []
+                for _ in range(6):
+                    conflict = _extract_planner_equip_conflict(text)
+                    if not conflict:
+                        break
+                    item_name, slot_name = conflict
+                    stripped = _strip_ggg_planner_slot(current_source, slot_name)
+                    if stripped is None:
+                        break
+                    current_source, removed_notes = stripped
+                    skipped_items.append(
+                        {
+                            "slot": slot_name,
+                            "item": item_name,
+                            "note_preview": removed_notes[0] if removed_notes else "",
+                        }
+                    )
+                    retry_args = dict(args)
+                    retry_args["source"] = current_source
+                    raw_retry_slot = await asyncio.wait_for(
+                        server.call_tool(name, retry_args),
+                        timeout=MCP_TOOL_TIMEOUT_SEC,
+                    )
+                    text = _extract_mcp_payload(raw_retry_slot)
+                if skipped_items:
+                    parsed_ok = _safe_json_loads(text)
+                    if (
+                        isinstance(parsed_ok, dict)
+                        and not parsed_ok.get("error")
+                        and parsed_ok.get("ok") is not False
+                    ):
+                        parsed_ok["skipped_planner_items"] = skipped_items
+                        text = json.dumps(parsed_ok, ensure_ascii=False)
 
             if name in _LOOKUP_RETRY_TOOLS and _has_cjk_text_arg(args) and _looks_empty_lookup(text):
                 simp_args = _simplify_lookup_args(args)
