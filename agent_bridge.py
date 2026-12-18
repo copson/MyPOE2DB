@@ -671,6 +671,193 @@ def _strip_ggg_planner_slot(source_json: str, slot_name: str) -> tuple[str, list
     return json.dumps(doc, ensure_ascii=False), removed_notes
 
 
+_GGG_ASCENDANCY_INTERNAL_MAP: dict[str, str] = {
+    "ranger1": "Deadeye",
+    "ranger3": "Pathfinder",
+    "huntress1": "Amazon",
+    "huntress2": "Spirit Walker",
+    "huntress3": "Ritualist",
+    "warrior1": "Titan",
+    "warrior2": "Warbringer",
+    "warrior3": "Smith of Kitava",
+    "mercenary1": "Tactician",
+    "mercenary2": "Witchhunter",
+    "mercenary3": "Gemling Legionnaire",
+    "druid1": "Oracle",
+    "druid2": "Shaman",
+    "witch1": "Infernalist",
+    "witch2": "Blood Mage",
+    "witch3": "Lich",
+    "witch3b": "Abyssal Lich",
+    "sorceress1": "Stormweaver",
+    "sorceress2": "Chronomancer",
+    "sorceress3": "Disciple of Varashta",
+    "monk1": "Martial Artist",
+    "monk2": "Invoker",
+    "monk3": "Acolyte of Chayula",
+    "duelist1": "Master at Arms",
+    "duelist2": "Knight",
+    "shadow1": "Assassin",
+    "shadow2": "Infiltrator",
+}
+
+_NUMBERED_MOD_PREFIX_RE = re.compile(r"^\s*\d+\.\s+")
+
+
+def _clean_planner_item_note(note: str) -> str:
+    text = (note or "").strip()
+    if not text:
+        return ""
+    if re.match(r"^\s*Rarity:\s*[A-Za-z]+", text) or "\nRarity:" in text:
+        return note
+    raw_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not raw_lines:
+        return ""
+    cleaned_lines = [raw_lines[0]]
+    for ln in raw_lines[1:]:
+        cleaned_lines.append(_NUMBERED_MOD_PREFIX_RE.sub("", ln).strip())
+    return "\n".join(ln for ln in cleaned_lines if ln)
+
+
+def _format_unique_item_for_pob(unique_data: dict[str, Any]) -> str | None:
+    name = str(unique_data.get("name") or "").strip()
+    base_type = str(unique_data.get("base_type") or "").strip()
+    if not name or not base_type:
+        return None
+    implicits = [str(m).strip() for m in (unique_data.get("implicits") or []) if str(m).strip()]
+    explicits = [str(m).strip() for m in (unique_data.get("explicits") or []) if str(m).strip()]
+    lines = ["Rarity: UNIQUE", name, base_type, f"Implicits: {len(implicits)}"]
+    lines.extend(implicits)
+    lines.extend(explicits)
+    return "\n".join(lines)
+
+
+def _infer_ggg_build_level(doc: dict[str, Any]) -> int | None:
+    raw_lvl = doc.get("level")
+    if isinstance(raw_lvl, int) and not isinstance(raw_lvl, bool) and 1 <= raw_lvl <= 100:
+        return raw_lvl
+
+    max_req = 0
+    for field in ("inventory_slots", "items"):
+        for entry in doc.get(field) or []:
+            if not isinstance(entry, dict):
+                continue
+            interval = entry.get("level_interval")
+            if isinstance(interval, list) and interval:
+                try:
+                    max_req = max(max_req, int(interval[0]))
+                except (TypeError, ValueError):
+                    pass
+
+    for sk in doc.get("skills") or []:
+        if not isinstance(sk, dict):
+            continue
+        interval = sk.get("level_interval")
+        if isinstance(interval, list) and interval:
+            try:
+                max_req = max(max_req, int(interval[0]))
+            except (TypeError, ValueError):
+                pass
+        for sup in sk.get("support_skills") or sk.get("supports") or []:
+            if isinstance(sup, dict):
+                s_int = sup.get("level_interval")
+                if isinstance(s_int, list) and s_int:
+                    try:
+                        max_req = max(max_req, int(s_int[0]))
+                    except (TypeError, ValueError):
+                        pass
+
+    base_passive_ids: set[str] = set()
+    for p in doc.get("passives") or []:
+        if isinstance(p, dict):
+            if p.get("weapon_set"):
+                continue
+            pid = str(p.get("id") or p.get("node_id") or p.get("nodeId") or "").strip()
+        elif isinstance(p, str):
+            pid = p.strip()
+        else:
+            continue
+        if pid and not pid.lower().startswith("ascendancy"):
+            base_passive_ids.add(pid)
+
+    passive_est = max(0, len(base_passive_ids) - 23) if base_passive_ids else 0
+    inferred = max(max_req, passive_est)
+    if inferred < 2:
+        return None
+    return min(100, inferred)
+
+
+async def _preprocess_ggg_build_source(source: str) -> tuple[str, int | None]:
+    stripped = source.lstrip()
+    if not stripped.startswith("{"):
+        return source, None
+    doc = _safe_json_loads(source)
+    if not isinstance(doc, dict):
+        return source, None
+
+    changed = False
+    raw_asc = str(doc.get("ascendancy") or "").strip()
+    mapped_asc = _GGG_ASCENDANCY_INTERNAL_MAP.get(raw_asc.lower())
+    if mapped_asc and mapped_asc != raw_asc:
+        doc["ascendancy"] = mapped_asc
+        changed = True
+
+    unique_cache: dict[str, str | None] = {}
+    for field in ("inventory_slots", "items"):
+        entries = doc.get(field)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            if str(entry.get("inventory_id") or "").strip() == "Charm1":
+                try:
+                    sx = int(entry.get("slot_x") or 0)
+                except (TypeError, ValueError):
+                    sx = 0
+                entry["inventory_id"] = "Flask1"
+                entry["slot_x"] = sx + 2
+                changed = True
+
+            raw_note = entry.get("additional_text")
+            if isinstance(raw_note, str) and raw_note.strip():
+                cleaned_note = _clean_planner_item_note(raw_note)
+                if cleaned_note and cleaned_note != raw_note:
+                    entry["additional_text"] = cleaned_note
+                    changed = True
+
+            unique_name = str(entry.get("unique_name") or "").strip()
+            has_note = isinstance(entry.get("additional_text"), str) and bool(
+                entry["additional_text"].strip()
+            )
+            if unique_name and not has_note:
+                if unique_name not in unique_cache:
+                    formatted: str | None = None
+                    try:
+                        u_raw, u_err, _ = await invoke_mcp_tool(
+                            "full", "poe2_inspect_unique", {"name": unique_name}
+                        )
+                        u_data = _safe_json_loads(u_raw)
+                        if (
+                            not u_err
+                            and isinstance(u_data, dict)
+                            and u_data.get("found") is not False
+                            and not u_data.get("error")
+                        ):
+                            formatted = _format_unique_item_for_pob(u_data)
+                    except Exception:
+                        formatted = None
+                    unique_cache[unique_name] = formatted
+                hydrated = unique_cache[unique_name]
+                if hydrated:
+                    entry["additional_text"] = hydrated
+                    changed = True
+
+    inferred_level = _infer_ggg_build_level(doc)
+    out_source = json.dumps(doc, ensure_ascii=False) if changed else source
+    return out_source, inferred_level
+
+
 async def invoke_mcp_tool(
     profile: str,
     name: str,
@@ -701,6 +888,11 @@ async def invoke_mcp_tool(
 
     if name == "poe2_pob_load" and isinstance(args.get("source"), str):
         args["source"] = await _resolve_pob_source(args["source"])
+        if args["source"].lstrip().startswith("{"):
+            normalized_src, inferred_level = await _preprocess_ggg_build_source(args["source"])
+            args["source"] = normalized_src
+            if args.get("level") is None and inferred_level is not None:
+                args["level"] = inferred_level
 
     async with _TOOL_LOCK:
         try:

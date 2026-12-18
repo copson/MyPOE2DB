@@ -1346,3 +1346,104 @@ def test_pob_load_retries_ggg_build_skipping_unequippable_quiver_slot() -> None:
             "note_preview": "<rare>{<b>{Imported Item\nPrimed Quiver}}",
         }
     ]
+
+
+def test_preprocess_ggg_build_hydrates_uniques_charms_numbered_mods_and_level() -> None:
+    import json
+
+    build_doc = {
+        "author": "Fubgun",
+        "ascendancy": "Shadow2",
+        "name": "Starter - [1.0] Fubgun Gas Arrow Shadow",
+        "inventory_slots": [
+            {"inventory_id": "Weapon1", "slot_x": 0, "unique_name": "The Flame of Hope"},
+            {
+                "inventory_id": "Offhand1",
+                "slot_x": 0,
+                "level_interval": [51, 100],
+                "additional_text": "Primed Quiver\n1. Adds 12 to 22 Physical Damage to Attacks\n2. +1 to Level of all Projectile Skills",
+            },
+            {
+                "inventory_id": "Weapon2",
+                "slot_x": 0,
+                "level_interval": [72, 100],
+                "additional_text": "Honed Dagger\n1. +31 to Intelligence\n2. 26% increased Attack Speed",
+            },
+            {
+                "inventory_id": "Offhand2",
+                "slot_x": 0,
+                "level_interval": [72, 100],
+                "additional_text": "Honed Dagger\n1. +31 to Intelligence",
+            },
+            {
+                "inventory_id": "BodyArmour1",
+                "slot_x": 0,
+                "level_interval": [75, 100],
+                "additional_text": "Falconer's Jacket\n1. +182 to Evasion Rating",
+            },
+            {"inventory_id": "Boots1", "slot_x": 0, "unique_name": "Birth of Fury"},
+            {"inventory_id": "Charm1", "slot_x": 0, "additional_text": "Thawing Charm\n1. Recover 96 Life when Used"},
+            {"inventory_id": "Charm1", "slot_x": 1, "unique_name": "The Fall of the Axe"},
+            {"inventory_id": "Charm1", "slot_x": 2, "additional_text": "Dousing Charm\n1. 31% increased maximum Charges"},
+        ],
+        "passives": [{"id": f"node_{i}"} for i in range(100)] + [{"id": "ws_node", "weapon_set": 1}],
+        "skills": [{"id": "Metadata/Items/Gem/SkillGemGasArrow", "level_interval": [22, 100]}],
+    }
+
+    unique_db = {
+        "The Flame of Hope": {
+            "name": "The Flame of Hope",
+            "base_type": "Shortbow",
+            "implicits": [],
+            "explicits": ["Adds 10 to 20 Fire Damage"],
+        },
+        "Birth of Fury": {
+            "name": "Birth of Fury",
+            "base_type": "Stone Greaves",
+            "implicits": [],
+            "explicits": ["20% increased Movement Speed"],
+        },
+        "The Fall of the Axe": {
+            "name": "The Fall of the Axe",
+            "base_type": "Silver Charm",
+            "implicits": [],
+            "explicits": ["Grants Onslaught when Used"],
+        },
+    }
+    captured_load_args: list[dict] = []
+
+    class FakeServer:
+        async def call_tool(self, name: str, args: dict):
+            if name == "poe2_inspect_unique":
+                return [SimpleNamespace(text=json.dumps(unique_db[args["name"]]))]
+            assert name == "poe2_pob_load"
+            captured_load_args.append(dict(args))
+            return [SimpleNamespace(text=json.dumps({"class": "Shadow", "ascendancy": "Infiltrator", "level": args["level"]}))]
+
+    with patch("agent_bridge.ensure_default_realm", return_value="international"):
+        with patch("agent_bridge.get_mcp_server", return_value=FakeServer()):
+            out, err, _ = asyncio.run(
+                agent_bridge.invoke_mcp_tool(
+                    "full",
+                    "poe2_pob_load",
+                    {"source": json.dumps(build_doc), "slot": "main", "lang": "zh"},
+                )
+            )
+
+    assert err is False
+    assert len(captured_load_args) == 1
+    assert captured_load_args[0]["level"] == 77
+    processed = json.loads(captured_load_args[0]["source"])
+    assert processed["ascendancy"] == "Infiltrator"
+
+    by_slot = {(s["inventory_id"], s["slot_x"]): s for s in processed["inventory_slots"]}
+    assert "Rarity: UNIQUE\nThe Flame of Hope\nShortbow" in by_slot[("Weapon1", 0)]["additional_text"]
+    assert "Rarity: UNIQUE\nBirth of Fury\nStone Greaves" in by_slot[("Boots1", 0)]["additional_text"]
+    assert "1. Adds 12" not in by_slot[("Offhand1", 0)]["additional_text"]
+    assert "\nAdds 12 to 22 Physical Damage to Attacks\n" in by_slot[("Offhand1", 0)]["additional_text"]
+    assert ("Weapon2", 0) in by_slot and ("Offhand2", 0) in by_slot
+    assert "1. +31" not in by_slot[("Weapon2", 0)]["additional_text"]
+    assert ("Charm1", 0) not in by_slot and ("Flask1", 2) in by_slot
+    assert "Rarity: UNIQUE\nThe Fall of the Axe\nSilver Charm" in by_slot[("Flask1", 3)]["additional_text"]
+    assert ("Flask1", 4) in by_slot
+    assert json.loads(out)["level"] == 77
