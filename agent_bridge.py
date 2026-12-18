@@ -732,6 +732,72 @@ def _format_unique_item_for_pob(unique_data: dict[str, Any]) -> str | None:
     return "\n".join(lines)
 
 
+def _dedupe_ggg_passives(passives: list[Any]) -> list[dict[str, Any]]:
+    order: list[str] = []
+    meta_by_id: dict[str, dict[str, Any]] = {}
+    in_base: set[str] = set()
+    in_ws: dict[str, set[int]] = {}
+
+    for p in passives:
+        if isinstance(p, dict):
+            pid = str(p.get("id") or p.get("node_id") or p.get("nodeId") or "").strip()
+            raw_ws = p.get("weapon_set")
+            extra = {
+                k: p[k]
+                for k in (
+                    "variant_effect_id",
+                    "effect_id",
+                    "effectId",
+                    "variantEffectId",
+                    "effect",
+                    "additional_text",
+                )
+                if p.get(k) not in (None, "")
+            }
+        elif isinstance(p, str):
+            pid = p.strip()
+            raw_ws = None
+            extra = {}
+        else:
+            continue
+
+        if not pid:
+            continue
+
+        if pid not in meta_by_id:
+            order.append(pid)
+            meta_by_id[pid] = {"id": pid}
+        for k, v in extra.items():
+            meta_by_id[pid].setdefault(k, v)
+
+        if pid.lower().startswith("ascendancy"):
+            in_base.add(pid)
+            continue
+
+        try:
+            ws = int(raw_ws) if raw_ws is not None else 0
+        except (TypeError, ValueError):
+            ws = 0
+
+        if ws in (1, 2, 3):
+            in_ws.setdefault(pid, set()).add(ws)
+        else:
+            # Base trunk nodes appear before weapon-set allocations and must stay base even if
+            # duplicated later under weapon_set; trailing attribute dumps after ascendancy
+            # have no weapon_set and must NOT overwrite exclusive weapon-set nodes.
+            if pid not in in_ws:
+                in_base.add(pid)
+
+    out: list[dict[str, Any]] = []
+    for pid in order:
+        entry = dict(meta_by_id[pid])
+        ws_set = in_ws.get(pid)
+        if pid not in in_base and ws_set and len(ws_set) == 1:
+            entry["weapon_set"] = next(iter(ws_set))
+        out.append(entry)
+    return out
+
+
 def _infer_ggg_build_level(doc: dict[str, Any]) -> int | None:
     raw_lvl = doc.get("level")
     if isinstance(raw_lvl, int) and not isinstance(raw_lvl, bool) and 1 <= raw_lvl <= 100:
@@ -767,20 +833,30 @@ def _infer_ggg_build_level(doc: dict[str, Any]) -> int | None:
                     except (TypeError, ValueError):
                         pass
 
-    base_passive_ids: set[str] = set()
+    base_ids: set[str] = set()
+    ws_counts: dict[int, set[str]] = {}
     for p in doc.get("passives") or []:
         if isinstance(p, dict):
-            if p.get("weapon_set"):
-                continue
             pid = str(p.get("id") or p.get("node_id") or p.get("nodeId") or "").strip()
+            raw_ws = p.get("weapon_set")
         elif isinstance(p, str):
             pid = p.strip()
+            raw_ws = None
         else:
             continue
-        if pid and not pid.lower().startswith("ascendancy"):
-            base_passive_ids.add(pid)
+        if not pid or pid.lower().startswith("ascendancy"):
+            continue
+        try:
+            ws = int(raw_ws) if raw_ws is not None else 0
+        except (TypeError, ValueError):
+            ws = 0
+        if ws in (1, 2, 3):
+            ws_counts.setdefault(ws, set()).add(pid)
+        elif not any(pid in s for s in ws_counts.values()):
+            base_ids.add(pid)
 
-    passive_est = max(0, len(base_passive_ids) - 23) if base_passive_ids else 0
+    total_points = len(base_ids) + max((len(s - base_ids) for s in ws_counts.values()), default=0)
+    passive_est = max(0, total_points - 23) if total_points else 0
     inferred = max(max_req, passive_est)
     if inferred < 2:
         return None
@@ -852,6 +928,12 @@ async def _preprocess_ggg_build_source(source: str) -> tuple[str, int | None]:
                 if hydrated:
                     entry["additional_text"] = hydrated
                     changed = True
+
+    if isinstance(doc.get("passives"), list) and doc["passives"]:
+        deduped_passives = _dedupe_ggg_passives(doc["passives"])
+        if deduped_passives != doc["passives"]:
+            doc["passives"] = deduped_passives
+            changed = True
 
     inferred_level = _infer_ggg_build_level(doc)
     out_source = json.dumps(doc, ensure_ascii=False) if changed else source

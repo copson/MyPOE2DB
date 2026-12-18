@@ -1432,7 +1432,7 @@ def test_preprocess_ggg_build_hydrates_uniques_charms_numbered_mods_and_level() 
 
     assert err is False
     assert len(captured_load_args) == 1
-    assert captured_load_args[0]["level"] == 77
+    assert captured_load_args[0]["level"] == 78
     processed = json.loads(captured_load_args[0]["source"])
     assert processed["ascendancy"] == "Infiltrator"
 
@@ -1446,4 +1446,30 @@ def test_preprocess_ggg_build_hydrates_uniques_charms_numbered_mods_and_level() 
     assert ("Charm1", 0) not in by_slot and ("Flask1", 2) in by_slot
     assert "Rarity: UNIQUE\nThe Fall of the Axe\nSilver Charm" in by_slot[("Flask1", 3)]["additional_text"]
     assert ("Flask1", 4) in by_slot
-    assert json.loads(out)["level"] == 77
+    assert json.loads(out)["level"] == 78
+
+
+def test_dedupe_ggg_passives_prevents_weapon_set_severing_base_tree() -> None:
+    raw_passives = [
+        {"id": "shadow_monk_notable2"},
+        {"id": "dexterity6"},
+        {"id": "area_attacks58", "weapon_set": 1},
+        {"id": "dexterity6", "weapon_set": 1},
+        {"id": "shared_ws_node", "weapon_set": 1},
+        {"id": "shared_ws_node", "weapon_set": 2},
+        {"id": "intelligence79", "weapon_set": 2},
+        {"id": "shadow_monk_notable2", "weapon_set": 2},
+        {"id": "AscendancyShadow2Notable4"},
+        {"id": "intelligence79"},
+        {"id": "dexterity42"},
+    ]
+    deduped = agent_bridge._dedupe_ggg_passives(raw_passives)
+    by_id = {entry["id"]: entry for entry in deduped}
+    assert len(deduped) == 6
+    assert "weapon_set" not in by_id["shadow_monk_notable2"]
+    assert "weapon_set" not in by_id["dexterity6"]
+    assert "weapon_set" not in by_id["shared_ws_node"]
+    assert "weapon_set" not in by_id["AscendancyShadow2Notable4"]
+    assert "weapon_set" not in by_id["dexterity42"]
+    assert by_id["area_attacks58"].get("weapon_set") == 1
+    assert by_id["intelligence79"].get("weapon_set") == 2
