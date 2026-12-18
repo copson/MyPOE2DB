@@ -1227,3 +1227,46 @@ def test_chat_surfaces_pob_slots_and_inline_build_exports(monkeypatch) -> None:
                 assert exp["format"] == "ggg_json"
                 assert exp["filename"] == "Ice_Shot_Deadeye.build"
                 assert '"Ice Shot Deadeye"' in exp["content"]
+
+
+def test_invoke_mcp_tool_dispatches_full_and_falls_back_on_unknown_tool() -> None:
+    import json
+
+    seen_profiles: list[tuple[str, str]] = []
+
+    class FakeServer:
+        def __init__(self, prof: str) -> None:
+            self.prof = prof
+
+        async def call_tool(self, name: str, args: dict):
+            seen_profiles.append((self.prof, name))
+            if name == "poe2_custom" and self.prof == "full":
+                raise RuntimeError("ToolError: Unknown tool: poe2_custom")
+            return [SimpleNamespace(text=json.dumps({"ok": True, "profile": self.prof, "name": name}))]
+
+    with patch("agent_bridge.ensure_default_realm", return_value="international"):
+        with patch("agent_bridge.get_mcp_server", side_effect=lambda profile="core": FakeServer(profile)):
+            out1, err1, _ = asyncio.run(
+                agent_bridge.invoke_mcp_tool("core", "poe2_pob_load", {"source": "x"})
+            )
+            assert err1 is False
+            assert json.loads(out1)["profile"] == "full"
+
+            out2, err2, _ = asyncio.run(
+                agent_bridge.invoke_mcp_tool("core", "poe2_module", {"action": "list"})
+            )
+            assert err2 is False
+            assert json.loads(out2)["profile"] == "core"
+
+            out3, err3, _ = asyncio.run(
+                agent_bridge.invoke_mcp_tool("core", "poe2_custom", {})
+            )
+            assert err3 is False
+            assert json.loads(out3)["profile"] == "core"
+
+    assert seen_profiles == [
+        ("full", "poe2_pob_load"),
+        ("core", "poe2_module"),
+        ("full", "poe2_custom"),
+        ("core", "poe2_custom"),
+    ]

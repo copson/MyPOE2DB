@@ -417,15 +417,24 @@ def _sanitize_schema(
 
 
 _CORE_EXTRA_TOOLS: tuple[str, ...] = (
-    "poe2_ninja_character",
+    "poe2_explain_mechanic",
+    "poe2_inspect_base",
+    "poe2_regex",
+    "poe2_pob_load",
+    "poe2_pob_stats",
+    "poe2_pob_supports",
     "poe2_pob_what_if",
     "poe2_pob_fix_gaps",
     "poe2_pob_suggest_nodes",
     "poe2_pob_compare",
-    "poe2_pob_stats",
     "poe2_pob_export",
+    "poe2_currency_price",
+    "poe2_find_upgrades",
+    "poe2_plan_upgrades",
+    "poe2_craft_plan",
     "poe2_craft_next",
     "poe2_craft_sweetspot",
+    "poe2_ninja_character",
 )
 
 
@@ -611,12 +620,23 @@ async def invoke_mcp_tool(
 
     async with _TOOL_LOCK:
         try:
-            exec_prof = "full" if (prof == "full" or name in _CORE_EXTRA_TOOLS) else "core"
+            exec_prof = "core" if name == "poe2_module" else "full"
             server = get_mcp_server(profile=exec_prof)
-            raw = await asyncio.wait_for(
-                server.call_tool(name, args),
-                timeout=MCP_TOOL_TIMEOUT_SEC,
-            )
+            try:
+                raw = await asyncio.wait_for(
+                    server.call_tool(name, args),
+                    timeout=MCP_TOOL_TIMEOUT_SEC,
+                )
+            except Exception as first_exc:
+                if "Unknown tool" in str(first_exc):
+                    alt_prof = "core" if exec_prof == "full" else "full"
+                    server = get_mcp_server(profile=alt_prof)
+                    raw = await asyncio.wait_for(
+                        server.call_tool(name, args),
+                        timeout=MCP_TOOL_TIMEOUT_SEC,
+                    )
+                else:
+                    raise
             text = _extract_mcp_payload(raw)
 
             if name in _LOOKUP_RETRY_TOOLS and _has_cjk_text_arg(args) and _looks_empty_lookup(text):
@@ -2424,7 +2444,7 @@ async def direct_pob_import(
     physical_slot = _scope_pob_slot(session_id, logical_slot)
     resolved_src = await _resolve_pob_source(source)
     load_raw, load_err, _ = await invoke_mcp_tool(
-        "core", "poe2_pob_load", {"source": resolved_src, "slot": physical_slot, "lang": "zh"}
+        "full", "poe2_pob_load", {"source": resolved_src, "slot": physical_slot, "lang": "zh"}
     )
     load_data = _safe_json_loads(load_raw)
     ok = (not load_err) and not (isinstance(load_data, dict) and load_data.get("error"))
@@ -2554,7 +2574,7 @@ async def direct_pob_audit(
     physical_slot = _scope_pob_slot(session_id, slot)
     resolved_src = await _resolve_pob_source(source)
     load_raw, load_err, _ = await invoke_mcp_tool(
-        "core", "poe2_pob_load", {"source": resolved_src, "slot": physical_slot, "lang": "zh"}
+        "full", "poe2_pob_load", {"source": resolved_src, "slot": physical_slot, "lang": "zh"}
     )
     load_data = _safe_json_loads(load_raw)
     if load_err or (isinstance(load_data, dict) and load_data.get("error")):
