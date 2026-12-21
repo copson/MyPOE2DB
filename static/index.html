@@ -473,6 +473,7 @@
       }
       .composer-sub-actions {
         order: 1;
+        flex-wrap: wrap;
       }
       .composer-sub-actions .btn {
         min-height: 40px;
@@ -487,6 +488,149 @@
         min-width: 92px;
         padding: 8px 18px;
       }
+    }
+
+    /* Item screenshot & crafting assistant */
+    .img-preview-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      margin-bottom: 8px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .img-preview-bar img {
+      height: 52px;
+      width: auto;
+      max-width: 110px;
+      object-fit: cover;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .msg-img {
+      display: block;
+      max-width: 280px;
+      max-height: 360px;
+      width: auto;
+      height: auto;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      margin-bottom: 8px;
+    }
+    .item-paste-zone {
+      flex: 1;
+      min-width: 200px;
+      min-height: 44px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      border: 1px dashed rgba(212, 162, 76, 0.5);
+      background: rgba(212, 162, 76, 0.06);
+      color: var(--muted);
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      cursor: pointer;
+    }
+    .item-paste-zone:focus {
+      outline: none;
+      border-color: var(--gold);
+      background: rgba(212, 162, 76, 0.12);
+    }
+    .parsed-item-box {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .parsed-item-head {
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(212, 162, 76, 0.4);
+      background: var(--bg);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .parsed-mod-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .parsed-mod-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+    .parsed-mod-row.state-remove {
+      border-color: rgba(248, 113, 113, 0.6);
+      background: rgba(248, 113, 113, 0.08);
+    }
+    .parsed-mod-row.state-keep {
+      border-color: rgba(52, 211, 153, 0.55);
+      background: rgba(52, 211, 153, 0.08);
+    }
+    .parsed-mod-text {
+      flex: 1;
+      min-width: 190px;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .parsed-mod-en {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .side-badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      margin-right: 6px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .side-badge.prefix {
+      color: #93c5fd;
+      border-color: rgba(96, 165, 250, 0.5);
+      background: rgba(96, 165, 250, 0.12);
+    }
+    .side-badge.suffix {
+      color: var(--gold);
+      border-color: rgba(212, 162, 76, 0.5);
+      background: rgba(212, 162, 76, 0.12);
+    }
+    .mod-toggle-group {
+      display: flex;
+      gap: 6px;
+    }
+    .mod-toggle-btn {
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      min-height: 32px;
+      white-space: nowrap;
+    }
+    .mod-toggle-btn.active-remove {
+      border-color: rgba(248, 113, 113, 0.75);
+      background: rgba(248, 113, 113, 0.22);
+      color: #fecaca;
+    }
+    .mod-toggle-btn.active-keep {
+      border-color: rgba(52, 211, 153, 0.75);
+      background: rgba(52, 211, 153, 0.2);
+      color: var(--green);
     }
 
     /* Direct Toolbox */
@@ -885,12 +1029,15 @@
       </div>
 
       <div class="composer">
+        <div id="chat-image-preview" class="img-preview-bar" style="display:none"></div>
         <div class="composer-box">
-          <textarea id="chat-input" placeholder="輸入繁體中文問題，或貼上 PoB2 碼 / .build 內容 / pobb.in・poe.ninja・Maxroll・Mobalytics・poe2db.tw 連結…"></textarea>
+          <textarea id="chat-input" placeholder="輸入繁體中文問題，或 Ctrl+V 貼上裝備截圖 / PoB2 碼 / .build 內容 / 角色連結…"></textarea>
           <div class="composer-actions">
             <button id="btn-send" class="btn primary" type="button">送出</button>
             <button id="btn-cancel" class="btn danger" type="button" style="display:none">取消</button>
             <div class="composer-sub-actions">
+              <input id="chat-image-file" type="file" accept="image/*" style="display:none" />
+              <button id="btn-chat-image" class="btn ghost" type="button" title="上傳或於輸入框 Ctrl+V 貼上裝備截圖">📷 裝備圖</button>
               <input id="chat-build-file" type="file" accept=".build,.xml,.json,.txt" style="display:none" />
               <button id="btn-chat-import-file" class="btn ghost" type="button" title="從裝置匯入其他玩家的 .build 或 .xml 檔">📎 匯入 .build</button>
               <button id="btn-reset" class="btn ghost" type="button">新對話</button>
@@ -902,6 +1049,23 @@
 
     <section id="panel-tools" class="tab-panel">
       <div class="tool-grid">
+        <div class="card" style="grid-column: 1 / -1;">
+          <h3>🛠️ 裝備截圖做裝助手（解析詞條・指定洗詞建議）</h3>
+          <div class="row" style="align-items:center">
+            <input id="item-img-file" type="file" accept="image/*" style="display:none" />
+            <button id="btn-item-img" class="btn" type="button">📷 上傳裝備截圖</button>
+            <div id="item-paste-zone" class="item-paste-zone" tabindex="0">點擊選圖，或點此處按 Ctrl+V 直接貼上裝備截圖</div>
+          </div>
+          <div id="item-img-preview" class="img-preview-bar" style="display:none"></div>
+          <div class="field">
+            <textarea id="item-raw-text" rows="3" placeholder="也可直接貼上遊戲內 Ctrl+C 複製的裝備文字（選填，可搭配截圖提高準確率）…"></textarea>
+          </div>
+          <div class="row" style="align-items:center">
+            <button id="btn-item-parse" class="btn primary" type="button">🔍 解析裝備詞條</button>
+            <span class="share-note">使用目前設定的 Gemini／OpenAI 視覺模型辨識，需已配置 API Key</span>
+          </div>
+          <div id="item-parsed-box" class="parsed-item-box"></div>
+        </div>
         <div class="card">
           <h3>🔍 繁中查機制與知識（免 Key）</h3>
           <div class="row">
@@ -1018,6 +1182,88 @@
     let activeChatTimer = null;
     const inlineBuildExports = new Map();
     let nextExportId = 1;
+    let pendingChatImage = null;
+    let pendingToolImage = null;
+    let lastParsedItem = null;
+    const modActions = new Map();
+
+    async function compressImageBlob(fileOrBlob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("讀取圖片失敗"));
+        reader.onload = () => {
+          const dataUrl = String(reader.result || "");
+          if (dataUrl.length < 400000) {
+            resolve(dataUrl);
+            return;
+          }
+          const img = new Image();
+          img.onerror = () => resolve(dataUrl);
+          img.onload = () => {
+            try {
+              const maxEdge = 1600;
+              let w = img.naturalWidth || img.width;
+              let h = img.naturalHeight || img.height;
+              if (w > maxEdge || h > maxEdge) {
+                if (w >= h) {
+                  h = Math.round((h * maxEdge) / w);
+                  w = maxEdge;
+                } else {
+                  w = Math.round((w * maxEdge) / h);
+                  h = maxEdge;
+                }
+              }
+              const canvas = document.createElement("canvas");
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext("2d");
+              if (!ctx) {
+                resolve(dataUrl);
+                return;
+              }
+              ctx.drawImage(img, 0, 0, w, h);
+              resolve(canvas.toDataURL("image/jpeg", 0.88));
+            } catch (_) {
+              resolve(dataUrl);
+            }
+          };
+          img.src = dataUrl;
+        };
+        reader.readAsDataURL(fileOrBlob);
+      });
+    }
+
+    function renderImagePreview(containerEl, dataUrl, label, onClear) {
+      if (!dataUrl) {
+        containerEl.style.display = "none";
+        containerEl.innerHTML = "";
+        return;
+      }
+      containerEl.style.display = "flex";
+      containerEl.innerHTML = `<img src="${esc(dataUrl)}" alt="裝備截圖預覽" /><span style="flex:1">${esc(label)}</span><button type="button" class="btn ghost" style="min-height:34px;padding:4px 10px;font-size:12px">移除</button>`;
+      const rmBtn = containerEl.querySelector("button");
+      if (rmBtn) rmBtn.addEventListener("click", onClear);
+    }
+
+    function setPendingChatImage(dataUrl, label = "已附加裝備截圖（送出時將一併解析）") {
+      pendingChatImage = dataUrl || null;
+      renderImagePreview($("chat-image-preview"), pendingChatImage, label, () => setPendingChatImage(null));
+    }
+
+    function setPendingToolImage(dataUrl, label = "已載入裝備截圖，請點擊「解析裝備詞條」") {
+      pendingToolImage = dataUrl || null;
+      renderImagePreview($("item-img-preview"), pendingToolImage, label, () => setPendingToolImage(null));
+    }
+
+    function extractClipboardImage(e) {
+      const items = (e.clipboardData && e.clipboardData.items) || [];
+      for (const it of items) {
+        if (it.type && it.type.startsWith("image/")) {
+          return it.getAsFile();
+        }
+      }
+      return null;
+    }
 
     function openAuthModal(errMsg = "") {
       $("auth-err").textContent = errMsg;
@@ -1672,13 +1918,18 @@
       return div;
     }
 
-    async function sendChat(customText) {
+    async function sendChat(customText, customImage = undefined) {
       if (activeChatController) return;
       const text = (customText !== undefined ? customText : $("chat-input").value).trim();
-      if (!text) return;
+      const imageData = customImage !== undefined ? customImage : pendingChatImage;
+      if (!text && !imageData) return;
       if (customText === undefined) $("chat-input").value = "";
+      if (customImage === undefined && pendingChatImage) setPendingChatImage(null);
 
-      appendMessage("user", `<p>${esc(text)}</p>`, "你", "");
+      const userHtml =
+        (imageData ? `<img class="msg-img" src="${esc(imageData)}" alt="上傳的裝備截圖" />` : "") +
+        `<p>${esc(text || "（請解析這張裝備截圖並給出打造與洗詞建議）")}</p>`;
+      appendMessage("user", userHtml, "你", "");
       const pending = appendMessage("assistant", "<p>正在呼叫 poe2brain 工具精算並整理繁體中文回答…</p>", "PoE2Brain", "處理中 0s");
       const metaRightEl = pending.querySelector(".msg-meta span:last-child");
       const startedAt = Date.now();
@@ -1705,6 +1956,7 @@
           body: JSON.stringify({
             session_id: sessionId,
             message: text,
+            image_data: imageData || null,
             provider: $("cfg-provider").value || null,
             model: $("cfg-model").value.trim() || null,
             profile: $("cfg-profile").value || "core",
@@ -2140,6 +2392,199 @@
         $("craft-targets").value = btn.dataset.targets || "";
         runCraftPlan();
       });
+    });
+
+    $("btn-chat-image").addEventListener("click", () => {
+      $("chat-image-file").click();
+    });
+
+    $("chat-image-file").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const dataUrl = await compressImageBlob(file);
+        setPendingChatImage(dataUrl, `已附加：${file.name}`);
+      } catch (err) {
+        appendMessage("error", `<p>讀取圖片失敗：${esc(err.message)}</p>`, "圖片錯誤", "");
+      } finally {
+        e.target.value = "";
+      }
+    });
+
+    $("chat-input").addEventListener("paste", async (e) => {
+      const imgFile = extractClipboardImage(e);
+      if (!imgFile) return;
+      e.preventDefault();
+      try {
+        const dataUrl = await compressImageBlob(imgFile);
+        setPendingChatImage(dataUrl, "已貼上剪貼簿裝備截圖（送出時將一併解析）");
+      } catch (err) {
+        appendMessage("error", `<p>貼上圖片失敗：${esc(err.message)}</p>`, "圖片錯誤", "");
+      }
+    });
+
+    // Toolbox interactive item crafting assistant
+    function renderParsedItem(item) {
+      const box = $("item-parsed-box");
+      lastParsedItem = item;
+      modActions.clear();
+      const baseLabel = [item.base_type_zh, item.base_type_en ? `(${item.base_type_en})` : ""].filter(Boolean).join(" ") || "未知底材";
+      const metaBits = [
+        item.rarity ? `稀有度：${item.rarity}` : "",
+        item.ilvl != null ? `ilvl ${item.ilvl}` : "",
+        item.sockets != null ? `${item.sockets} 插槽` : "",
+        item.corrupted ? "⚠️ 已腐化（無法再使用通貨）" : "",
+      ].filter(Boolean).join(" · ");
+
+      const impsHtml = (item.implicits || []).length
+        ? `<div style="font-size:12px;color:var(--muted);margin-top:4px">固定詞綴：${item.implicits.map((x) => esc(x)).join(" / ")}</div>`
+        : "";
+
+      const mods = Array.isArray(item.mods) ? item.mods : [];
+      const modsHtml = mods.length
+        ? mods.map((m) => {
+            const sideCls = m.side === "prefix" ? "prefix" : (m.side === "suffix" ? "suffix" : "");
+            const sideLbl = m.side === "prefix" ? "前綴" : (m.side === "suffix" ? "後綴" : "詞綴");
+            const tierLbl = m.tier ? ` ${m.tier}` : "";
+            return `<div class="parsed-mod-row" data-mod-idx="${esc(m.index)}">
+              <div class="parsed-mod-text">
+                <div><span class="side-badge ${sideCls}">#${esc(m.index)} ${sideLbl}${esc(tierLbl)}</span><strong>${esc(m.text_zh || m.text_en)}</strong></div>
+                ${m.text_en && m.text_zh ? `<div class="parsed-mod-en">${esc(m.text_en)}</div>` : ""}
+              </div>
+              <div class="mod-toggle-group">
+                <button type="button" class="mod-toggle-btn" data-mod-idx="${esc(m.index)}" data-act="remove">❌ 洗掉</button>
+                <button type="button" class="mod-toggle-btn" data-mod-idx="${esc(m.index)}" data-act="keep">🔒 保留</button>
+              </div>
+            </div>`;
+          }).join("")
+        : `<div class="hint">未解析出顯性詞綴，可重新截圖或貼上裝備文字。</div>`;
+
+      box.innerHTML =
+        `<div class="parsed-item-head"><strong>${esc(item.name ? item.name + " · " : "")}${esc(baseLabel)}</strong><div style="font-size:12px;color:var(--muted)">${esc(metaBits)}</div>${impsHtml}</div>` +
+        `<div class="hint" style="margin:0">點擊每條詞綴右側按鈕標記要「❌ 洗掉」或「🔒 保留」，再按下方產生打造建議：</div>` +
+        `<div class="parsed-mod-list">${modsHtml}</div>` +
+        `<div class="row">
+          <input id="item-want-mod" type="text" placeholder="想換成的目標詞綴（選填），例如：35% 移速 / +2 投射物等級 / 免疫冰緩" />
+          <input id="item-budget-note" type="text" style="max-width:220px" placeholder="預算／偏好（選填），如 5D 內" />
+          <button id="btn-item-advise" class="btn primary" type="button">✨ 產生 PoE2 1.0 打造建議</button>
+        </div>`;
+    }
+
+    $("item-parsed-box").addEventListener("click", (e) => {
+      const toggleBtn = e.target.closest(".mod-toggle-btn");
+      if (toggleBtn) {
+        const idx = Number(toggleBtn.dataset.modIdx);
+        const act = toggleBtn.dataset.act;
+        const cur = modActions.get(idx);
+        const next = cur === act ? null : act;
+        if (next) modActions.set(idx, next);
+        else modActions.delete(idx);
+
+        const row = toggleBtn.closest(".parsed-mod-row");
+        if (row) {
+          row.classList.remove("state-remove", "state-keep");
+          if (next === "remove") row.classList.add("state-remove");
+          if (next === "keep") row.classList.add("state-keep");
+          row.querySelectorAll(".mod-toggle-btn").forEach((b) => {
+            b.classList.remove("active-remove", "active-keep");
+            if (next === "remove" && b.dataset.act === "remove") b.classList.add("active-remove");
+            if (next === "keep" && b.dataset.act === "keep") b.classList.add("active-keep");
+          });
+        }
+        return;
+      }
+
+      if (e.target.closest("#btn-item-advise") && lastParsedItem) {
+        const item = lastParsedItem;
+        const mods = Array.isArray(item.mods) ? item.mods : [];
+        const fmtMod = (m) => {
+          const sideLbl = m.side === "prefix" ? "前綴" : (m.side === "suffix" ? "後綴" : "未知");
+          return `#${m.index} [${sideLbl}${m.tier ? " " + m.tier : ""}] ${m.text_zh || ""}${m.text_en ? " (" + m.text_en + ")" : ""}`;
+        };
+        const removeList = mods.filter((m) => modActions.get(m.index) === "remove").map(fmtMod);
+        const keepList = mods.filter((m) => modActions.get(m.index) === "keep").map(fmtMod);
+        const want = ($("item-want-mod") && $("item-want-mod").value.trim()) || "";
+        const budget = ($("item-budget-note") && $("item-budget-note").value.trim()) || "";
+
+        const lines = [
+          `請幫我用 PoE2 1.0 真實規則精算這件裝備的打造／洗詞方案：`,
+          `- 裝備：${item.name ? item.name + " · " : ""}${item.base_type_zh} (${item.base_type_en || item.item_class})｜${item.rarity}${item.ilvl != null ? "｜ilvl " + item.ilvl : ""}${item.sockets != null ? "｜" + item.sockets + " 插槽" : ""}${item.corrupted ? "｜已腐化" : ""}`,
+          `- 所有顯性詞綴：\n${mods.map((m) => "  " + fmtMod(m)).join("\n")}`,
+          removeList.length ? `- 希望洗掉的詞綴：\n${removeList.map((s) => "  " + s).join("\n")}` : `- 希望洗掉的詞綴：尚未指定，請評估哪條最值得先處理`,
+          keepList.length ? `- 務必保留的詞綴：\n${keepList.map((s) => "  " + s).join("\n")}` : "",
+          want ? `- 想換成的目標詞綴：${want}` : "",
+          budget ? `- 預算／偏好：${budget}` : "",
+          item.pob_item_text ? `\n參考裝備文字：\n\`\`\`\n${item.pob_item_text}\n\`\`\`` : "",
+          `\n請依序呼叫 poe2_craft_omens 與 poe2_craft_next / poe2_craft_odds 核對預兆成本與機率，告訴我：① 推薦步驟與預兆組合 ② 成功率與誤刪風險 ③ 預估通貨成本 ④ 止損建議。`,
+        ].filter(Boolean);
+
+        // Switch to chat tab and send
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "chat"));
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "panel-chat"));
+        sendChat(lines.join("\n"));
+      }
+    });
+
+    $("btn-item-img").addEventListener("click", () => $("item-img-file").click());
+    $("item-paste-zone").addEventListener("click", () => $("item-paste-zone").focus());
+    $("item-paste-zone").addEventListener("paste", async (e) => {
+      const imgFile = extractClipboardImage(e);
+      if (!imgFile) return;
+      e.preventDefault();
+      try {
+        const dataUrl = await compressImageBlob(imgFile);
+        setPendingToolImage(dataUrl, "已貼上剪貼簿裝備截圖，點擊「解析裝備詞條」開始辨識");
+      } catch (err) {
+        $("item-parsed-box").innerHTML = `<div class="hint" style="color:var(--red)">貼上圖片失敗：${esc(err.message)}</div>`;
+      }
+    });
+    $("item-img-file").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const dataUrl = await compressImageBlob(file);
+        setPendingToolImage(dataUrl, `已載入：${file.name}，點擊「解析裝備詞條」開始辨識`);
+      } catch (err) {
+        $("item-parsed-box").innerHTML = `<div class="hint" style="color:var(--red)">讀取圖片失敗：${esc(err.message)}</div>`;
+      } finally {
+        e.target.value = "";
+      }
+    });
+
+    $("btn-item-parse").addEventListener("click", async () => {
+      const rawText = $("item-raw-text").value.trim();
+      if (!pendingToolImage && !rawText) {
+        $("item-parsed-box").innerHTML = `<div class="hint" style="color:var(--gold)">請先上傳／貼上裝備截圖，或在文字框貼上遊戲內 Ctrl+C 複製的裝備文字。</div>`;
+        return;
+      }
+      $("btn-item-parse").disabled = true;
+      $("btn-item-parse").textContent = "解析中…";
+      $("item-parsed-box").innerHTML = `<div class="hint">正在使用視覺模型解析裝備底材、ilvl 與前後綴詞條…</div>`;
+      try {
+        const res = await apiFetch("/api/tools/item-parse", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            image_data: pendingToolImage || null,
+            item_text: rawText || null,
+            provider: $("cfg-provider").value || null,
+            model: $("cfg-model").value.trim() || null,
+            api_key: $("cfg-apikey").value.trim() || null,
+            base_url: $("cfg-baseurl").value.trim() || null,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok || !data.item) {
+          $("item-parsed-box").innerHTML = `<div class="hint" style="color:var(--red)">解析失敗：${esc(data.detail || data.error || "未知錯誤")}</div>`;
+          return;
+        }
+        renderParsedItem(data.item);
+      } catch (err) {
+        $("item-parsed-box").innerHTML = `<div class="hint" style="color:var(--red)">請求失敗：${esc(err.message)}</div>`;
+      } finally {
+        $("btn-item-parse").disabled = false;
+        $("btn-item-parse").textContent = "🔍 解析裝備詞條";
+      }
     });
 
     refreshHealth();

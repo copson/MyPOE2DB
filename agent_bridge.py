@@ -120,6 +120,12 @@ SYSTEM_INSTRUCTION = f"""你是「PoE2Brain 繁中平板助手」，專門服務
    - **賽季一致性**：呼叫任何包含 `league` 參數的市集、通貨匯率或升級工具（如 `poe2_trade_link`、`poe2_find_upgrades`、`poe2_plan_upgrades`、`poe2_currency_price`）時，務必使用使用者在首頁選擇的賽季（系統會在訊息前註明），除非使用者在提問文字中明確指定了其他賽季。
    - 若即時呼叫 GGG Trade2 API 偶發遇到 `BrowserVerificationRequired` 或 403/429 驗證限制，請如實告知使用者，並將工具產生的 `prefilled_url`（或 `trade_url`）整理成可點擊的 Markdown 超連結提供使用者自行點開查看。
 7. **劇情任務物品、章節 Boss、NPC 與 `poe2db.tw` 網址查詢**：`poe2brain` 離線庫不含劇情章節與任務細節。遇到任務物品（例如 `鯊魚鰭` / `Shark Fin`）、章節支線 NPC、任務獎勵、怪物掉落出處，或使用者直接貼入 `poe2db.tw` / `poe2wiki.net` 連結，以及 `poe2_search_knowledge` 查無相關條目時，**必須呼叫 `poe2db_lookup`** 查詢繁中編年史與 PoE2 Wiki，再以繁體中文完整回答。
+8. **裝備截圖解析與「洗掉指定詞條」打造建議**：
+   - 當使用者上傳裝備截圖或提供解析出的詞綴清單，並詢問如何洗掉特定詞條（例如「洗掉第 1 條」或「保留某幾條、換掉某條」）時：
+     1. 先確認並列出裝備的**中文與英文底材**、`ilvl`、稀有度、插槽／是否腐化，以及依序編號的**前綴 (Prefix) vs 後綴 (Suffix)** 與 T 階／詞綴等級高低。
+     2. 判斷欲移除的詞條屬於**前綴或後綴**、是否為**全裝備詞綴等級最低**（只有最低等詞綴才適用 **`削減預兆 Omen of Whittling`** 精準剝離；否則需評估 **`左旋／右旋剝離預兆`** 賭機率、**`左旋／右旋死靈預兆` + 遠古肋骨/骨頭** 頂替、或 **`艾德拉血瓶` + 鮮血印記** 等 PoE2 1.0 合法手段）。
+     3. **必須先呼叫 `poe2_craft_omens`** 與 **`poe2_craft_next` / `poe2_craft_odds` / `poe2_craft_plan`**（若即時行情失敗可補 `offline_prices=True`）核對真實 PoE2 1.0 預兆價格、詞綴權重與機率，**嚴禁推薦 PoE1 的重鑄石／工藝台或已移除的同質化預兆 (Homogenising Omen)**。
+     4. 回覆請條列：**① 推薦操作步驟與預兆組合**、**② 成功率與誤傷保留詞的風險**、**③ 預估通貨成本**、**④ 止損建議（何時改買市集半成品或重做胚子）**。
 """
 
 _ALLOWED_LOOKUP_HOSTS = frozenset(
@@ -434,6 +440,9 @@ _CORE_EXTRA_TOOLS: tuple[str, ...] = (
     "poe2_craft_plan",
     "poe2_craft_next",
     "poe2_craft_sweetspot",
+    "poe2_craft_omens",
+    "poe2_craft_odds",
+    "poe2_parse_item",
     "poe2_ninja_character",
 )
 
@@ -1855,6 +1864,31 @@ def _build_empty_ladder_guard_reply(empty_infos: list[dict[str, Any]]) -> str:
     )
 
 
+_IMAGE_DATA_URL_RE = re.compile(
+    r"^data:(image/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$",
+    re.IGNORECASE,
+)
+_MAX_IMAGE_B64_CHARS = 10_000_000
+
+
+def _parse_image_data_url(image_data: str | None) -> tuple[str, str] | None:
+    raw = (image_data or "").strip()
+    if not raw:
+        return None
+    m = _IMAGE_DATA_URL_RE.match(raw)
+    if not m:
+        raise ValueError("圖片格式不支援，請上傳 PNG、JPG、WebP 或 GIF 圖片。")
+    mime = m.group(1).lower()
+    if mime == "image/jpg":
+        mime = "image/jpeg"
+    b64 = re.sub(r"\s+", "", m.group(2))
+    if not b64:
+        raise ValueError("圖片內容為空，請重新選擇圖片。")
+    if len(b64) > _MAX_IMAGE_B64_CHARS:
+        raise ValueError("圖片檔案過大（上限約 7 MB），請裁切或壓縮後再上傳。")
+    return mime, b64
+
+
 async def _run_gemini_chat(
     *,
     session_id: str,
@@ -1864,6 +1898,7 @@ async def _run_gemini_chat(
     profile: str,
     selected_league: str,
     raw_user_message: str,
+    image_pair: tuple[str, str] | None = None,
     pob_slots_out: list[dict[str, Any]] | None = None,
     build_exports_out: list[dict[str, Any]] | None = None,
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], str, str | None]:
@@ -1889,13 +1924,22 @@ async def _run_gemini_chat(
                 f"- {t['tool']}({json.dumps(t['arguments'], ensure_ascii=False)}): {t['preview']}"
                 for t in traces
             )
-            current_input: Any = (
+            prompt_text = (
                 f"使用者問題：{message}\n\n"
                 f"已先取得的工具查詢結果摘要：\n{tool_summary}\n\n"
                 "請根據以上資訊（若不足可再呼叫工具）用繁體中文回答。"
             )
         else:
-            current_input = message
+            prompt_text = message
+
+        if image_pair is not None:
+            mime_type, b64_data = image_pair
+            current_input: Any = [
+                {"type": "text", "text": prompt_text},
+                {"type": "image", "data": b64_data, "mime_type": mime_type},
+            ]
+        else:
+            current_input = prompt_text
 
         switched = False
         for _ in range(MAX_TOOL_ROUNDS):
@@ -2025,6 +2069,7 @@ async def _run_openai_chat(
     profile: str,
     selected_league: str,
     raw_user_message: str,
+    image_pair: tuple[str, str] | None = None,
     pob_slots_out: list[dict[str, Any]] | None = None,
     build_exports_out: list[dict[str, Any]] | None = None,
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -2036,9 +2081,27 @@ async def _run_openai_chat(
     tools = to_openai_tools(specs)
     session = _SESSIONS.get(session_id)
     history: list[dict[str, Any]] = list(session.get("openai_messages") or [])
-    history.append({"role": "user", "content": message})
-
-    messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_INSTRUCTION}, *history]
+    if image_pair is not None:
+        mime_type, b64_data = image_pair
+        history.append({"role": "user", "content": f"[已附上裝備圖片] {message}"})
+        live_user_msg: dict[str, Any] = {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": message},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{mime_type};base64,{b64_data}"},
+                },
+            ],
+        }
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": SYSTEM_INSTRUCTION},
+            *history[:-1],
+            live_user_msg,
+        ]
+    else:
+        history.append({"role": "user", "content": message})
+        messages = [{"role": "system", "content": SYSTEM_INSTRUCTION}, *history]
     traces: list[dict[str, Any]] = []
     trade_links: list[dict[str, Any]] = []
     craft_charts: list[dict[str, Any]] = []
@@ -2529,6 +2592,7 @@ async def chat(
     *,
     session_id: str,
     message: str,
+    image_data: str | None = None,
     provider: str | None = None,
     model: str | None = None,
     profile: str = "core",
@@ -2542,6 +2606,16 @@ async def chat(
     else:
         ensure_default_realm()
 
+    image_pair = _parse_image_data_url(image_data)
+    effective_message = (message or "").strip()
+    if not effective_message and image_pair is not None:
+        effective_message = (
+            "請幫我解析這張 PoE2 裝備截圖的所有詞條（依序編號並標明前綴／後綴與 T 階），"
+            "並分析這件裝備的打造與洗詞建議。"
+        )
+    if not effective_message:
+        raise ValueError("請輸入問題或上傳裝備圖片。")
+
     selected_league = normalize_league_name(league)
 
     chosen_provider, resolved_key, resolved_model, resolved_base = _resolve_provider_and_creds(
@@ -2553,7 +2627,9 @@ async def chat(
     prof = "full" if str(profile).strip().lower() == "full" else "core"
     start = time.perf_counter()
 
-    llm_message, preload_traces = await _preload_pob_if_present(message, session_id=session_id)
+    llm_message, preload_traces = await _preload_pob_if_present(
+        effective_message, session_id=session_id
+    )
     pob_slots: list[dict[str, Any]] = []
     build_exports: list[dict[str, Any]] = []
     for tr in preload_traces:
@@ -2575,7 +2651,8 @@ async def chat(
             model=resolved_model,
             profile=prof,
             selected_league=selected_league,
-            raw_user_message=message,
+            raw_user_message=effective_message,
+            image_pair=image_pair,
             pob_slots_out=pob_slots,
             build_exports_out=build_exports,
         )
@@ -2588,7 +2665,8 @@ async def chat(
             base_url=resolved_base,
             profile=prof,
             selected_league=selected_league,
-            raw_user_message=message,
+            raw_user_message=effective_message,
+            image_pair=image_pair,
             pob_slots_out=pob_slots,
             build_exports_out=build_exports,
         )
@@ -3046,6 +3124,197 @@ async def direct_craft_plan(
     ok = (not is_err) and isinstance(data, dict) and not data.get("error")
     chart = _build_craft_chart_payload("poe2_craft_plan", data) if ok else None
     return {"ok": ok, "data": data, "chart": chart}
+
+
+_ITEM_PARSE_SYSTEM_PROMPT = """你是《流放之路 2》（Path of Exile 2）裝備結構解析器。
+請仔細辨識使用者提供的裝備截圖或裝備文字，**只輸出合法的純 JSON 物件**（不要加任何前言、解釋或額外文字），欄位規格如下：
+{
+  "name": "裝備名稱（藍裝或白裝可留空字串）",
+  "base_type_zh": "繁體中文底材名稱",
+  "base_type_en": "Official English Base Type",
+  "item_class": "Boots / Wand / Bow / Crossbow / Ring / Amulet / Belt / Helmet / Body Armour / Gloves / Quiver / Shield / Focus / ...",
+  "rarity": "Normal / Magic / Rare / Unique",
+  "ilvl": 82,
+  "sockets": 2,
+  "corrupted": false,
+  "implicits": ["固定詞綴（含數值與中英名稱）"],
+  "mods": [
+    {
+      "index": 1,
+      "side": "prefix",
+      "tier": "T1",
+      "text_zh": "繁體中文詞綴完整數值",
+      "text_en": "Official English Mod Text"
+    }
+  ],
+  "pob_item_text": "Rarity: RARE\\n...（標準 PoB2 英文剪貼簿文字，若無法確認某詞英文則盡量準確翻譯）"
+}
+規則：
+- `mods` 請將所有顯性詞綴依畫面順序由 1 開始編號，盡可能辨識是 `prefix`（前綴）還是 `suffix`（後綴），不確定才填 `unknown`。
+- 若截圖顯示為簡體中文，請將 `base_type_zh` 與 `text_zh` 轉為台灣繁體中文；`base_type_en` 與 `text_en` 請填官方英文。
+- `ilvl` 或 `sockets` 看不出來時填 `null`。
+"""
+
+
+def _extract_json_object(raw_text: str) -> dict[str, Any] | None:
+    text = (raw_text or "").strip()
+    if not text:
+        return None
+    fenced = re.search(r"```(?:json)?\s*([\s\S]*?)```", text, re.IGNORECASE)
+    if fenced:
+        candidate = fenced.group(1).strip()
+        obj = _safe_json_loads(candidate)
+        if isinstance(obj, dict):
+            return obj
+    obj = _safe_json_loads(text)
+    if isinstance(obj, dict):
+        return obj
+    start = text.find("{")
+    end = text.rfind("}")
+    if start >= 0 and end > start:
+        obj = _safe_json_loads(text[start : end + 1])
+        if isinstance(obj, dict):
+            return obj
+    return None
+
+
+def _normalize_parsed_item(raw: dict[str, Any]) -> dict[str, Any]:
+    mods_in = raw.get("mods") if isinstance(raw.get("mods"), list) else []
+    mods_out: list[dict[str, Any]] = []
+    for i, m in enumerate(mods_in, 1):
+        if not isinstance(m, dict):
+            continue
+        side_raw = str(m.get("side") or "unknown").strip().lower()
+        if side_raw not in ("prefix", "suffix", "unknown"):
+            side_raw = "prefix" if "pre" in side_raw or "前" in side_raw else (
+                "suffix" if "suf" in side_raw or "後" in side_raw or "后" in side_raw else "unknown"
+            )
+        mods_out.append(
+            {
+                "index": i,
+                "side": side_raw,
+                "tier": str(m.get("tier") or "").strip(),
+                "text_zh": str(m.get("text_zh") or "").strip(),
+                "text_en": str(m.get("text_en") or "").strip(),
+            }
+        )
+    implicits = [
+        str(x).strip() for x in (raw.get("implicits") or []) if str(x).strip()
+    ]
+    ilvl_raw = raw.get("ilvl")
+    ilvl_val = int(ilvl_raw) if isinstance(ilvl_raw, (int, float)) and not isinstance(ilvl_raw, bool) and ilvl_raw > 0 else None
+    sock_raw = raw.get("sockets")
+    sock_val = int(sock_raw) if isinstance(sock_raw, (int, float)) and not isinstance(sock_raw, bool) and sock_raw >= 0 else None
+    return {
+        "name": str(raw.get("name") or "").strip(),
+        "base_type_zh": str(raw.get("base_type_zh") or "").strip(),
+        "base_type_en": str(raw.get("base_type_en") or "").strip(),
+        "item_class": str(raw.get("item_class") or "").strip(),
+        "rarity": str(raw.get("rarity") or "Rare").strip() or "Rare",
+        "ilvl": ilvl_val,
+        "sockets": sock_val,
+        "corrupted": bool(raw.get("corrupted", False)),
+        "implicits": implicits,
+        "mods": mods_out,
+        "pob_item_text": str(raw.get("pob_item_text") or "").strip(),
+    }
+
+
+async def parse_item_vision(
+    *,
+    image_data: str | None = None,
+    item_text: str | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    image_pair = _parse_image_data_url(image_data)
+    raw_item_text = (item_text or "").strip()
+    if image_pair is None and not raw_item_text:
+        raise ValueError("請上傳裝備截圖，或貼上遊戲內複製的裝備文字。")
+
+    chosen_provider, resolved_key, resolved_model, resolved_base = _resolve_provider_and_creds(
+        provider=provider,
+        model=model,
+        api_key=api_key,
+        base_url=base_url,
+    )
+
+    user_prompt = "請解析這件 PoE2 裝備的所有屬性與詞綴並只回傳純 JSON。"
+    if raw_item_text:
+        user_prompt += f"\n\n補充裝備文字：\n{raw_item_text[:12000]}"
+
+    raw_reply = ""
+    used_model = resolved_model
+    if chosen_provider == "gemini":
+        client = _build_gemini_client(resolved_key)
+        candidates = _gemini_candidate_models(resolved_model)
+        if image_pair is not None:
+            mime_type, b64_data = image_pair
+            gem_input: Any = [
+                {"type": "text", "text": user_prompt},
+                {"type": "image", "data": b64_data, "mime_type": mime_type},
+            ]
+        else:
+            gem_input = user_prompt
+
+        last_err: Exception | None = None
+        for idx, cand in enumerate(candidates):
+            try:
+                interaction = await asyncio.to_thread(
+                    client.interactions.create,
+                    model=cand,
+                    input=gem_input,
+                    system_instruction=_ITEM_PARSE_SYSTEM_PROMPT,
+                    store=False,
+                )
+                raw_reply = _extract_gemini_text(interaction)
+                used_model = cand
+                last_err = None
+                break
+            except Exception as exc:
+                last_err = exc
+                if _is_transient_gemini_error(exc) and idx + 1 < len(candidates):
+                    continue
+                raise
+        if last_err is not None:
+            raise RuntimeError(f"Gemini 解析裝備失敗：{last_err}") from last_err
+    else:
+        from openai import OpenAI
+
+        client = OpenAI(api_key=resolved_key, base_url=resolved_base, timeout=45.0)
+        if image_pair is not None:
+            mime_type, b64_data = image_pair
+            user_content: Any = [
+                {"type": "text", "text": user_prompt},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{mime_type};base64,{b64_data}"},
+                },
+            ]
+        else:
+            user_content = user_prompt
+        resp = await asyncio.to_thread(
+            client.chat.completions.create,
+            model=resolved_model,
+            messages=[
+                {"role": "system", "content": _ITEM_PARSE_SYSTEM_PROMPT},
+                {"role": "user", "content": user_content},
+            ],
+        )
+        raw_reply = (resp.choices[0].message.content or "").strip()
+
+    parsed = _extract_json_object(raw_reply)
+    if not parsed:
+        raise RuntimeError(f"模型未回傳有效 JSON，請重試。原始輸出：{raw_reply[:240]}")
+
+    return {
+        "ok": True,
+        "item": _normalize_parsed_item(parsed),
+        "provider": chosen_provider,
+        "model": used_model,
+    }
 
 
 _UPDATE_STATUS_TTL_SEC = 900.0

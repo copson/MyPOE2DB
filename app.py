@@ -78,13 +78,23 @@ async def access_key_guard(request: Request, call_next):
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(..., min_length=1, max_length=500000)
+    message: str = Field(default="", max_length=500000)
+    image_data: str | None = Field(default=None, max_length=12_000_000)
     session_id: str | None = None
     provider: str | None = None
     model: str | None = None
     profile: str = "core"
     realm: str | None = None
     league: str | None = None
+    api_key: str | None = None
+    base_url: str | None = None
+
+
+class ItemParseRequest(BaseModel):
+    image_data: str | None = Field(default=None, max_length=12_000_000)
+    item_text: str | None = Field(default=None, max_length=20000)
+    provider: str | None = None
+    model: str | None = None
     api_key: str | None = None
     base_url: str | None = None
 
@@ -194,10 +204,13 @@ async def verify_auth(req: AuthVerifyRequest) -> dict[str, Any]:
 @app.post("/api/chat")
 async def chat_endpoint(req: ChatRequest) -> dict[str, Any]:
     session_id = (req.session_id or "").strip() or uuid.uuid4().hex
+    if not req.message.strip() and not (req.image_data and req.image_data.strip()):
+        raise HTTPException(status_code=400, detail="請輸入問題或上傳裝備圖片。")
     try:
         return await agent_bridge.chat(
             session_id=session_id,
             message=req.message.strip(),
+            image_data=req.image_data,
             provider=req.provider,
             model=req.model,
             profile=req.profile,
@@ -206,12 +219,32 @@ async def chat_endpoint(req: ChatRequest) -> dict[str, Any]:
             api_key=req.api_key,
             base_url=req.base_url,
         )
-    except agent_bridge.MissingApiKeyError as exc:
+    except (agent_bridge.MissingApiKeyError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=502,
             detail=f"呼叫模型或工具時發生錯誤：{type(exc).__name__}: {str(exc)[:400]}",
+        ) from exc
+
+
+@app.post("/api/tools/item-parse")
+async def tools_item_parse(req: ItemParseRequest) -> dict[str, Any]:
+    try:
+        return await agent_bridge.parse_item_vision(
+            image_data=req.image_data,
+            item_text=req.item_text,
+            provider=req.provider,
+            model=req.model,
+            api_key=req.api_key,
+            base_url=req.base_url,
+        )
+    except (agent_bridge.MissingApiKeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"解析裝備失敗：{type(exc).__name__}: {str(exc)[:400]}",
         ) from exc
 
 

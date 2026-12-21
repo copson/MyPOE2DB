@@ -1473,3 +1473,101 @@ def test_dedupe_ggg_passives_prevents_weapon_set_severing_base_tree() -> None:
     assert "weapon_set" not in by_id["dexterity42"]
     assert by_id["area_attacks58"].get("weapon_set") == 1
     assert by_id["intelligence79"].get("weapon_set") == 2
+
+
+def test_parse_image_data_url_validation() -> None:
+    import pytest
+
+    assert agent_bridge._parse_image_data_url(None) is None
+    assert agent_bridge._parse_image_data_url("") is None
+    mime, b64 = agent_bridge._parse_image_data_url("data:image/jpg;base64,aGVsbG8=")
+    assert mime == "image/jpeg"
+    assert b64 == "aGVsbG8="
+
+    with pytest.raises(ValueError):
+        agent_bridge._parse_image_data_url("data:text/plain;base64,aGVsbG8=")
+
+
+def test_chat_with_image_and_item_parse_endpoints(monkeypatch) -> None:
+    import json
+
+    monkeypatch.delenv("APP_ACCESS_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    fake_img = "data:image/png;base64,aGVsbG8="
+    captured_inputs: list = []
+
+    def fake_create(**kwargs):
+        captured_inputs.append(kwargs["input"])
+        if kwargs.get("store") is False:
+            return SimpleNamespace(
+                id="int_parse_1",
+                output_text=json.dumps(
+                    {
+                        "name": "Gale Tread",
+                        "base_type_zh": "華麗脛甲",
+                        "base_type_en": "Ornate Greaves",
+                        "item_class": "Boots",
+                        "rarity": "Rare",
+                        "ilvl": 82,
+                        "sockets": 2,
+                        "corrupted": False,
+                        "implicits": [],
+                        "mods": [
+                            {
+                                "index": 1,
+                                "side": "prefix",
+                                "tier": "T1",
+                                "text_zh": "移動速度提高 35%",
+                                "text_en": "35% increased Movement Speed",
+                            },
+                            {
+                                "index": 2,
+                                "side": "suffix",
+                                "tier": "T6",
+                                "text_zh": "+15 力量和敏捷",
+                                "text_en": "+15 to Strength and Dexterity",
+                            },
+                        ],
+                        "pob_item_text": "Rarity: RARE\nGale Tread\nOrnate Greaves",
+                    }
+                ),
+                steps=[],
+            )
+        return SimpleNamespace(
+            id="int_chat_img_1",
+            output_text="建議使用左旋剝離預兆搭配剝離石，或以艾德拉血瓶替換後綴。",
+            steps=[],
+        )
+
+    fake_client = SimpleNamespace(interactions=SimpleNamespace(create=fake_create))
+    with patch("google.genai.Client", return_value=fake_client):
+        with TestClient(app) as client:
+            home = client.get("/")
+            assert 'id="btn-chat-image"' in home.text
+            assert 'id="chat-image-preview"' in home.text
+            assert 'id="btn-item-parse"' in home.text
+            assert 'id="item-parsed-box"' in home.text
+
+            r_chat = client.post(
+                "/api/chat",
+                json={"session_id": "img-chat-1", "message": "洗掉第 2 條怎麼做？", "image_data": fake_img, "provider": "gemini"},
+            )
+            assert r_chat.status_code == 200
+            assert isinstance(captured_inputs[0], list)
+            assert captured_inputs[0][1]["type"] == "image"
+            assert captured_inputs[0][1]["mime_type"] == "image/png"
+            assert captured_inputs[0][1]["data"] == "aGVsbG8="
+
+            r_parse = client.post(
+                "/api/tools/item-parse",
+                json={"image_data": fake_img, "provider": "gemini"},
+            )
+            assert r_parse.status_code == 200
+            body = r_parse.json()
+            assert body["ok"] is True
+            assert body["item"]["base_type_en"] == "Ornate Greaves"
+            assert len(body["item"]["mods"]) == 2
+            assert body["item"]["mods"][0]["side"] == "prefix"
+            assert body["item"]["mods"][1]["side"] == "suffix"
