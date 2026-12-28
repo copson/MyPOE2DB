@@ -38,6 +38,10 @@ def _expected_access_key() -> str:
     return (os.getenv("APP_ACCESS_KEY") or "").strip()
 
 
+def _google_client_id() -> str:
+    return (os.getenv("GOOGLE_CLIENT_ID") or "").strip()
+
+
 def _extract_request_access_key(request: Request) -> str:
     key = (request.headers.get("X-Access-Key") or "").strip()
     if key:
@@ -189,6 +193,7 @@ async def health() -> dict[str, Any]:
         "openai_base_url_set": prov.openai_base_url_set,
         "default_provider": prov.default_provider,
         "auth_required": bool(_expected_access_key()),
+        "google_client_id": _google_client_id(),
         "tool_counts": {"core": len(core_tools), "full": len(full_tools)},
     }
 

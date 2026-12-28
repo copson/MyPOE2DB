@@ -937,6 +937,117 @@
       font-size: 12px;
       line-height: 1.5;
     }
+    .bm-status-bar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .bm-status-bar.ok {
+      border-color: rgba(52, 211, 153, 0.45);
+      color: var(--green);
+    }
+    .bm-status-bar.warn {
+      border-color: rgba(212, 162, 76, 0.45);
+      color: var(--gold);
+    }
+    .bm-status-bar.err {
+      border-color: rgba(248, 113, 113, 0.45);
+      color: var(--red);
+    }
+    .bm-filter-bar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .bm-game-btn.active {
+      border-color: var(--gold);
+      background: var(--gold-dim);
+      color: var(--gold);
+    }
+    .bm-tree {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 480px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .bm-folder {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+    }
+    .bm-folder.is-child {
+      margin-left: 18px;
+      margin-top: 8px;
+      border-left: 3px solid rgba(212, 162, 76, 0.45);
+    }
+    .bm-folder > summary {
+      cursor: pointer;
+      font-weight: 700;
+      font-size: 13px;
+      color: var(--gold);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      list-style: none;
+    }
+    .bm-folder > summary::-webkit-details-marker {
+      display: none;
+    }
+    .bm-folder-meta {
+      font-size: 11px;
+      color: var(--muted);
+      font-weight: 400;
+    }
+    .bm-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .bm-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      text-decoration: none;
+      font-size: 13px;
+      line-height: 1.3;
+      transition: border-color 0.15s;
+    }
+    .bm-item:hover {
+      border-color: var(--gold);
+      color: #f6d58b;
+    }
+    .bm-tag {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(96, 165, 250, 0.14);
+      color: var(--blue);
+      border: 1px solid rgba(96, 165, 250, 0.35);
+      flex-shrink: 0;
+    }
+    .bm-tag.poe2 {
+      background: var(--gold-dim);
+      color: var(--gold);
+      border-color: rgba(212, 162, 76, 0.45);
+    }
   </style>
 </head>
 <body>
@@ -1004,6 +1115,10 @@
           <label for="cfg-baseurl">OpenAI Base URL（選填）</label>
           <input id="cfg-baseurl" type="text" placeholder="例如 https://api.deepseek.com/v1" />
         </div>
+        <div class="field">
+          <label for="cfg-google-client-id">Google Drive Client ID（選填・伺服器已設時自動帶入）</label>
+          <input id="cfg-google-client-id" type="text" placeholder="xxxxxx.apps.googleusercontent.com" />
+        </div>
       </div>
       <div class="hint">
         建議將 <code>GEMINI_API_KEY</code> 或 <code>OPENAI_API_KEY</code> 設在 Hugging Face Space 的
@@ -1065,6 +1180,34 @@
             <span class="share-note">使用目前設定的 Gemini／OpenAI 視覺模型辨識，需已配置 API Key</span>
           </div>
           <div id="item-parsed-box" class="parsed-item-box"></div>
+        </div>
+        <div class="card" style="grid-column: 1 / -1;">
+          <h3>🔖 市集書籤雲端庫（相容 Poe Market Zh・Google Drive）</h3>
+          <div id="bm-status" class="bm-status-bar">
+            <span>尚未載入書籤。可匯入 <code>Poe Market Zh</code> 備份檔，或從自己的 Google Drive 載入。</span>
+          </div>
+          <div class="row" style="align-items:center">
+            <input id="bm-file-input" type="file" accept=".json,application/json" style="display:none" />
+            <button id="btn-bm-import" class="btn" type="button">📂 匯入備份 (.json)</button>
+            <button id="btn-bm-export" class="btn" type="button">📥 下載還原檔 (.json)</button>
+            <button id="btn-bm-clear" class="btn ghost" type="button">🗑️ 清除本機快取</button>
+          </div>
+          <div class="row" style="align-items:center">
+            <button id="btn-bm-gdrive-load" class="btn primary" type="button">☁️ 從我的 Google Drive 載入</button>
+            <button id="btn-bm-gdrive-save" class="btn primary" type="button">☁️ 上傳備份至我的 Google Drive</button>
+            <button id="btn-bm-gdrive-signout" class="btn ghost" type="button" style="display:none">登出 Drive</button>
+            <span class="share-note">採 <code>drive.file</code> 最小權限，僅讀寫本工具建立的單一備份檔，Token 不經伺服器</span>
+          </div>
+          <div class="bm-filter-bar">
+            <div class="chips" style="margin-bottom:0">
+              <button class="chip bm-game-btn active" type="button" data-game="all">全部</button>
+              <button class="chip bm-game-btn" type="button" data-game="Poe2">PoE2</button>
+              <button class="chip bm-game-btn" type="button" data-game="Poe1">PoE1</button>
+            </div>
+            <input id="bm-search" type="text" placeholder="搜尋資料夾或書籤名稱…" style="max-width:260px" />
+            <label class="chk" style="min-height:36px;padding:6px 10px"><input id="bm-use-active-league" type="checkbox" checked /> PoE2 一律套用頂部當前賽季</label>
+          </div>
+          <div id="bm-tree" class="bm-tree"></div>
         </div>
         <div class="card">
           <h3>🔍 繁中查機制與知識（免 Key）</h3>
@@ -1460,6 +1603,7 @@
     $("cfg-league").addEventListener("change", () => {
       localStorage.setItem("poe2_cfg_league", $("cfg-league").value);
       localStorage.setItem("poe2_cfg_league_manual", "1");
+      if (typeof renderBookmarkTree === "function") renderBookmarkTree();
     });
 
     $("btn-settings").addEventListener("click", () => {
@@ -1496,6 +1640,13 @@
         }
         if (!sessionStorage.getItem("poe2_cfg-realm") && data.realm) {
           $("cfg-realm").value = data.realm;
+        }
+        if (typeof data.google_client_id === "string") {
+          serverGoogleClientId = data.google_client_id.trim();
+          const gidInput = $("cfg-google-client-id");
+          if (gidInput && !gidInput.value.trim() && serverGoogleClientId) {
+            gidInput.placeholder = "伺服器已設定 Google Client ID";
+          }
         }
         if (Array.isArray(data.leagues) && data.leagues.length) {
           const leagueEl = $("cfg-league");
@@ -2586,6 +2737,487 @@
         $("btn-item-parse").textContent = "🔍 解析裝備詞條";
       }
     });
+
+    // === Poe Market Zh Bookmarks Cloud Library (Google Drive drive.file) ===
+    const PMZ_CACHE_KEY = "poe2brain_pmz_backup_v1";
+    const GDRIVE_CID_KEY = "poe2_cfg_google_client_id";
+    const GDRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+    const GDRIVE_FILENAME = "MyPOE2DB-poe-market-zh-backup.json";
+    const PMZ_SUBDOMAIN_LANGS = new Set(["br", "ru", "th", "de", "fr", "es", "jp"]);
+
+    let serverGoogleClientId = "";
+    let pmzBackupData = null;
+    let pmzBackupRaw = "";
+    let bmGameFilter = "all";
+    let pmzDriveSyncedAt = "";
+    let gdriveToken = null;
+    let gdriveTokenExpiry = 0;
+    let gdriveFileId = null;
+    let gisLoadPromise = null;
+
+    const savedGid = localStorage.getItem(GDRIVE_CID_KEY);
+    if (savedGid !== null) $("cfg-google-client-id").value = savedGid;
+    $("cfg-google-client-id").addEventListener("change", () => {
+      localStorage.setItem(GDRIVE_CID_KEY, $("cfg-google-client-id").value.trim());
+      gdriveToken = null;
+      gdriveTokenExpiry = 0;
+    });
+
+    function getEffectiveGoogleClientId() {
+      return ($("cfg-google-client-id").value || "").trim() || serverGoogleClientId;
+    }
+
+    function setBmStatus(html, tone = "") {
+      const el = $("bm-status");
+      el.className = "bm-status-bar" + (tone ? " " + tone : "");
+      el.innerHTML = html;
+    }
+
+    function parsePmzBackupJson(rawText) {
+      let data = null;
+      try {
+        data = JSON.parse(rawText);
+      } catch (_) {
+        throw new Error("檔案內容不是有效的 JSON 格式。");
+      }
+      if (!data || typeof data !== "object") {
+        throw new Error("JSON 內容格式不正確。");
+      }
+      if (data.kind === "backup" && Array.isArray(data.folders)) {
+        return { data, folders: data.folders, raw: rawText };
+      }
+      if (Array.isArray(data.folders)) {
+        return { data, folders: data.folders, raw: rawText };
+      }
+      if (Array.isArray(data.bookmarks)) {
+        const wrapped = {
+          app: data.app || "poe-market-zh",
+          kind: "bookmarks",
+          folders: [{ id: "legacy_root", name: "我的書籤", parentId: null, bookmarks: data.bookmarks }],
+        };
+        return { data, folders: wrapped.folders, raw: rawText };
+      }
+      throw new Error("找不到 folders 或 bookmarks 欄位，請確認是由 Poe Market Zh 匯出的 .json 備份檔。");
+    }
+
+    function getPmzNormalizedFolders() {
+      if (!pmzBackupData) return [];
+      if (Array.isArray(pmzBackupData.folders)) return pmzBackupData.folders;
+      if (Array.isArray(pmzBackupData.bookmarks)) {
+        return [{ id: "legacy_root", name: "我的書籤", parentId: null, bookmarks: pmzBackupData.bookmarks }];
+      }
+      return [];
+    }
+
+    function countPmzStats(folders) {
+      let poe1 = 0;
+      let poe2 = 0;
+      for (const f of folders) {
+        const fVer = f && f.poeVersion ? f.poeVersion : "";
+        const bms = Array.isArray(f && f.bookmarks) ? f.bookmarks : [];
+        for (const bm of bms) {
+          if (!bm || typeof bm !== "object") continue;
+          const ver = bm.poeVersion || fVer || "Poe1";
+          if (ver === "Poe2") poe2 += 1;
+          else poe1 += 1;
+        }
+      }
+      return { poe1, poe2, total: poe1 + poe2 };
+    }
+
+    function buildPmzTradeUrl(bm, folder) {
+      if (!bm || typeof bm !== "object") return "";
+      const poeVersion = bm.poeVersion || (folder && folder.poeVersion) || "Poe1";
+      const isPoe2 = poeVersion === "Poe2";
+      const site = bm.site || (folder && folder.site) || "intl";
+      const lang = site === "tw" ? "" : String(bm.lang || "").trim().toLowerCase();
+      const type = bm.type === "exchange" ? "exchange" : "search";
+      const activeLeague = $("cfg-league").value || "Standard";
+      const useActive = $("bm-use-active-league").checked;
+      let league = "Standard";
+      if (isPoe2 && useActive) {
+        league = activeLeague;
+      } else if (bm.league && bm.league !== "Auto") {
+        league = bm.league;
+      } else if (isPoe2) {
+        league = activeLeague;
+      }
+      const lgEnc = encodeURIComponent(league);
+      let base = "";
+      if (site === "tw") {
+        base = isPoe2
+          ? `https://pathofexile.tw/trade2/${type}/poe2/${lgEnc}`
+          : `https://pathofexile.tw/trade/${type}/${lgEnc}`;
+      } else if (isPoe2) {
+        const origin = `https://pathofexile2.com${lang ? "/" + lang : ""}`;
+        base = `${origin}/trade/${type}/poe2/${lgEnc}`;
+      } else {
+        const origin = `https://${PMZ_SUBDOMAIN_LANGS.has(lang) ? lang : "www"}.pathofexile.com`;
+        const realm = (bm.realm === "xbox" || bm.realm === "sony") ? `/${bm.realm}` : "";
+        base = `${origin}/trade/${type}${realm}/${lgEnc}`;
+      }
+      const sid = String(bm.searchId || bm.endpoint || bm.cachedSearchId || "").trim();
+      if (sid) return `${base}/${encodeURIComponent(sid)}`;
+      if (bm.query && typeof bm.query === "object") {
+        return `${base}?q=${encodeURIComponent(JSON.stringify(bm.query))}`;
+      }
+      return "";
+    }
+
+    function updateBmSummary(extraNote = "", tone = "ok") {
+      if (!pmzBackupData) {
+        setBmStatus(
+          extraNote || `尚未載入書籤。可匯入 <code>Poe Market Zh</code> 備份檔，或從自己的 Google Drive 載入。`,
+          extraNote ? tone : ""
+        );
+        return;
+      }
+      const folders = getPmzNormalizedFolders();
+      const stats = countPmzStats(folders);
+      const parts = [`共 <strong>${stats.total}</strong> 筆（PoE2：${stats.poe2}／PoE1：${stats.poe1}），${folders.length} 個資料夾`];
+      if (pmzBackupData.exportedAt) {
+        const d = new Date(pmzBackupData.exportedAt);
+        parts.push(`備份時間：${isNaN(d.getTime()) ? esc(pmzBackupData.exportedAt) : esc(d.toLocaleString("zh-TW"))}`);
+      }
+      if (pmzDriveSyncedAt) {
+        parts.push(`Drive 同步：${esc(pmzDriveSyncedAt)}`);
+      }
+      if (extraNote) parts.push(esc(extraNote));
+      setBmStatus(parts.join(" · "), tone);
+    }
+
+    function renderBookmarkTree() {
+      const container = $("bm-tree");
+      if (!pmzBackupData) {
+        container.innerHTML = "";
+        return;
+      }
+      const folders = getPmzNormalizedFolders();
+      const kw = ($("bm-search").value || "").trim().toLowerCase();
+
+      const folderIds = new Set(folders.map((f) => f && f.id).filter(Boolean));
+      const childrenMap = new Map();
+      const roots = [];
+      for (const f of folders) {
+        if (!f || typeof f !== "object") continue;
+        if (f.parentId && folderIds.has(f.parentId)) {
+          if (!childrenMap.has(f.parentId)) childrenMap.set(f.parentId, []);
+          childrenMap.get(f.parentId).push(f);
+        } else {
+          roots.push(f);
+        }
+      }
+
+      const matchBookmark = (bm, folder) => {
+        if (!bm || typeof bm !== "object") return false;
+        const ver = bm.poeVersion || (folder && folder.poeVersion) || "Poe1";
+        if (bmGameFilter !== "all" && ver !== bmGameFilter) return false;
+        if (!kw) return true;
+        const hay = `${folder && folder.name || ""} ${bm.title || ""} ${bm.name || ""} ${bm.searchId || ""} ${bm.endpoint || ""}`.toLowerCase();
+        return hay.includes(kw);
+      };
+
+      const renderFolderHtml = (f, isChild) => {
+        const bms = (Array.isArray(f.bookmarks) ? f.bookmarks : []).filter((bm) => matchBookmark(bm, f));
+        const kids = isChild ? [] : (childrenMap.get(f.id) || []);
+        const kidsHtml = kids.map((c) => renderFolderHtml(c, true)).join("");
+        const folderNameHit = kw && String(f.name || "").toLowerCase().includes(kw);
+        if (!bms.length && !kidsHtml && !folderNameHit) return "";
+
+        const itemsHtml = bms.map((bm) => {
+          const url = buildPmzTradeUrl(bm, f);
+          const ver = bm.poeVersion || f.poeVersion || "Poe1";
+          const label = bm.title || bm.name || bm.searchId || bm.endpoint || "未命名搜尋";
+          const badge = `<span class="bm-tag${ver === "Poe2" ? " poe2" : ""}">${esc(ver === "Poe2" ? "PoE2" : "PoE1")}</span>`;
+          if (!url) {
+            return `<span class="bm-item" title="缺少搜尋編號或查詢條件">${badge}<span>${esc(label)}</span></span>`;
+          }
+          return `<a class="bm-item" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${badge}<span>${esc(label)}</span></a>`;
+        }).join("");
+
+        const title = f.name || "未命名資料夾";
+        const meta = `${bms.length} 筆${kids.length ? ` · ${kids.length} 子資料夾` : ""}`;
+        return `<details class="bm-folder${isChild ? " is-child" : ""}" open>
+          <summary><span>📁 ${esc(title)}</span><span class="bm-folder-meta">${esc(meta)}</span></summary>
+          ${itemsHtml ? `<div class="bm-list">${itemsHtml}</div>` : ""}
+          ${kidsHtml}
+        </details>`;
+      };
+
+      const html = roots.map((f) => renderFolderHtml(f, false)).filter(Boolean).join("");
+      container.innerHTML = html || `<div class="hint">找不到符合篩選條件的書籤。</div>`;
+    }
+
+    function applyPmzBackup(rawText, { persist = true, note = "", tone = "ok" } = {}) {
+      const parsed = parsePmzBackupJson(rawText);
+      pmzBackupData = parsed.data;
+      pmzBackupRaw = parsed.raw;
+      if (persist) {
+        try {
+          localStorage.setItem(PMZ_CACHE_KEY, parsed.raw);
+        } catch (_) {}
+      }
+      renderBookmarkTree();
+      updateBmSummary(note, tone);
+    }
+
+    function loadGisScript() {
+      if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+        return Promise.resolve();
+      }
+      if (gisLoadPromise) return gisLoadPromise;
+      gisLoadPromise = new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = "https://accounts.google.com/gsi/client";
+        s.async = true;
+        s.defer = true;
+        const timer = setTimeout(() => {
+          gisLoadPromise = null;
+          reject(new Error("載入 Google 登入元件逾時，請檢查網路連線。"));
+        }, 12000);
+        s.onload = () => {
+          clearTimeout(timer);
+          if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+            resolve();
+          } else {
+            gisLoadPromise = null;
+            reject(new Error("Google Identity Services 初始化失敗。"));
+          }
+        };
+        s.onerror = () => {
+          clearTimeout(timer);
+          gisLoadPromise = null;
+          reject(new Error("無法載入 Google 登入元件（accounts.google.com/gsi/client）。"));
+        };
+        document.head.appendChild(s);
+      });
+      return gisLoadPromise;
+    }
+
+    async function requestGdriveToken(forceConsent = false) {
+      const clientId = getEffectiveGoogleClientId();
+      if (!clientId) {
+        throw new Error("尚未設定 GOOGLE_CLIENT_ID。請在 Cloud Run 環境變數設定 GOOGLE_CLIENT_ID，或於右上角「⚙️ 設定」填入 Google Drive Client ID。");
+      }
+      if (gdriveToken && Date.now() < gdriveTokenExpiry - 60000 && !forceConsent) {
+        return gdriveToken;
+      }
+      await loadGisScript();
+      return new Promise((resolve, reject) => {
+        const client = window.google.accounts.oauth2.initTokenClient({
+          client_id: clientId,
+          scope: GDRIVE_SCOPE,
+          callback: (resp) => {
+            if (!resp || resp.error || !resp.access_token) {
+              reject(new Error((resp && (resp.error_description || resp.error)) || "Google 授權失敗或已取消。"));
+              return;
+            }
+            gdriveToken = resp.access_token;
+            const expiresIn = Number(resp.expires_in) || 3500;
+            gdriveTokenExpiry = Date.now() + expiresIn * 1000;
+            $("btn-bm-gdrive-signout").style.display = "inline-flex";
+            resolve(gdriveToken);
+          },
+          error_callback: (err) => {
+            reject(new Error((err && (err.message || err.type)) || "Google 授權視窗已關閉或被瀏覽器攔截。"));
+          },
+        });
+        client.requestAccessToken({ prompt: forceConsent ? "consent" : "" });
+      });
+    }
+
+    async function gdriveFindBackupFile(token) {
+      const q = encodeURIComponent(`name='${GDRIVE_FILENAME}' and trashed=false`);
+      const url = `https://www.googleapis.com/drive/v3/files?q=${q}&spaces=drive&fields=files(id,name,modifiedTime,size)&pageSize=5&orderBy=modifiedTime%20desc`;
+      const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => "");
+        if (res.status === 401) {
+          gdriveToken = null;
+          gdriveTokenExpiry = 0;
+        }
+        throw new Error(`查詢 Google Drive 失敗 (${res.status})：${txt.slice(0, 180)}`);
+      }
+      const data = await res.json();
+      const files = Array.isArray(data.files) ? data.files : [];
+      if (files.length) {
+        gdriveFileId = files[0].id;
+        return files[0];
+      }
+      gdriveFileId = null;
+      return null;
+    }
+
+    async function gdriveUploadBackup(token, jsonText, existingId) {
+      if (existingId) {
+        const url = `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingId)}?uploadType=media&fields=id,modifiedTime`;
+        const res = await fetch(url, {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: jsonText,
+        });
+        if (!res.ok) {
+          const txt = await res.text().catch(() => "");
+          throw new Error(`更新 Google Drive 備份失敗 (${res.status})：${txt.slice(0, 180)}`);
+        }
+        return res.json();
+      }
+      const boundary = "pmz_boundary_" + Date.now();
+      const meta = JSON.stringify({ name: GDRIVE_FILENAME, mimeType: "application/json" });
+      const body =
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n` +
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${jsonText}\r\n` +
+        `--${boundary}--`;
+      const res = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,modifiedTime", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": `multipart/related; boundary=${boundary}`,
+        },
+        body,
+      });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => "");
+        throw new Error(`建立 Google Drive 備份失敗 (${res.status})：${txt.slice(0, 180)}`);
+      }
+      return res.json();
+    }
+
+    $("btn-bm-import").addEventListener("click", () => $("bm-file-input").click());
+    $("bm-file-input").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        applyPmzBackup(text, { persist: true, note: `已匯入 ${file.name}（尚未上傳 Drive）`, tone: "ok" });
+      } catch (err) {
+        setBmStatus(`匯入失敗：${esc(err.message)}`, "err");
+      } finally {
+        e.target.value = "";
+      }
+    });
+
+    $("btn-bm-export").addEventListener("click", () => {
+      if (!pmzBackupData) {
+        setBmStatus("目前沒有可匯出的書籤資料，請先匯入 .json 或從 Google Drive 載入。", "warn");
+        return;
+      }
+      const outJson = pmzBackupRaw || JSON.stringify(pmzBackupData, null, 2);
+      const blob = new Blob([outJson], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const now = new Date();
+      const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+      a.href = url;
+      a.download = `poe-market-zh-backup-${ymd}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      updateBmSummary("已下載還原檔", "ok");
+    });
+
+    $("btn-bm-clear").addEventListener("click", () => {
+      if (!confirm("確定要清除瀏覽器本機的書籤快取嗎？（不會刪除你 Google Drive 上的備份檔）")) return;
+      localStorage.removeItem(PMZ_CACHE_KEY);
+      pmzBackupData = null;
+      pmzBackupRaw = "";
+      pmzDriveSyncedAt = "";
+      renderBookmarkTree();
+      updateBmSummary("已清除本機快取。", "");
+    });
+
+    $("btn-bm-gdrive-load").addEventListener("click", async () => {
+      const btn = $("btn-bm-gdrive-load");
+      btn.disabled = true;
+      try {
+        setBmStatus("正在授權並搜尋你的 Google Drive 備份檔…", "warn");
+        const token = await requestGdriveToken(false);
+        const file = await gdriveFindBackupFile(token);
+        if (!file) {
+          updateBmSummary("你的 Google Drive 尚未建立備份檔，請先匯入 .json 後點「上傳備份至我的 Google Drive」。", "warn");
+          return;
+        }
+        const dlRes = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}?alt=media`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!dlRes.ok) {
+          throw new Error(`下載 Google Drive 備份失敗 (${dlRes.status})`);
+        }
+        const rawText = await dlRes.text();
+        pmzDriveSyncedAt = file.modifiedTime ? new Date(file.modifiedTime).toLocaleString("zh-TW") : new Date().toLocaleString("zh-TW");
+        applyPmzBackup(rawText, { persist: true, note: "已從 Google Drive 載入", tone: "ok" });
+      } catch (err) {
+        setBmStatus(`Google Drive 載入失敗：${esc(err.message)}`, "err");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $("btn-bm-gdrive-save").addEventListener("click", async () => {
+      if (!pmzBackupData) {
+        setBmStatus("請先匯入 Poe Market Zh 備份檔 (.json)，再上傳至 Google Drive。", "warn");
+        return;
+      }
+      const btn = $("btn-bm-gdrive-save");
+      btn.disabled = true;
+      try {
+        setBmStatus("正在授權並準備上傳至你的 Google Drive…", "warn");
+        const token = await requestGdriveToken(false);
+        const existing = await gdriveFindBackupFile(token);
+        if (existing) {
+          const when = existing.modifiedTime ? new Date(existing.modifiedTime).toLocaleString("zh-TW") : "未知時間";
+          if (!confirm(`Google Drive 已有備份檔（最後修改：${when}），確定要用目前書籤覆蓋更新嗎？`)) {
+            updateBmSummary("已取消上傳", "");
+            return;
+          }
+        }
+        const jsonText = pmzBackupRaw || JSON.stringify(pmzBackupData, null, 2);
+        const saved = await gdriveUploadBackup(token, jsonText, existing ? existing.id : null);
+        gdriveFileId = saved.id || gdriveFileId;
+        pmzDriveSyncedAt = saved.modifiedTime ? new Date(saved.modifiedTime).toLocaleString("zh-TW") : new Date().toLocaleString("zh-TW");
+        updateBmSummary("已上傳至你的 Google Drive", "ok");
+      } catch (err) {
+        setBmStatus(`Google Drive 上傳失敗：${esc(err.message)}`, "err");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $("btn-bm-gdrive-signout").addEventListener("click", () => {
+      try {
+        if (gdriveToken && window.google && window.google.accounts && window.google.accounts.oauth2) {
+          window.google.accounts.oauth2.revoke(gdriveToken, () => {});
+        }
+      } catch (_) {}
+      gdriveToken = null;
+      gdriveTokenExpiry = 0;
+      gdriveFileId = null;
+      $("btn-bm-gdrive-signout").style.display = "none";
+      updateBmSummary("已登出 Google Drive（本機快取保留）", "");
+    });
+
+    document.querySelectorAll(".bm-game-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        bmGameFilter = btn.dataset.game || "all";
+        document.querySelectorAll(".bm-game-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        renderBookmarkTree();
+      });
+    });
+    $("bm-search").addEventListener("input", renderBookmarkTree);
+    $("bm-use-active-league").addEventListener("change", renderBookmarkTree);
+
+    try {
+      const cachedPmz = localStorage.getItem(PMZ_CACHE_KEY);
+      if (cachedPmz) {
+        applyPmzBackup(cachedPmz, { persist: false, note: "已載入本機快取", tone: "ok" });
+      }
+    } catch (_) {
+      localStorage.removeItem(PMZ_CACHE_KEY);
+    }
 
     refreshHealth();
   </script>

@@ -1571,3 +1571,31 @@ def test_chat_with_image_and_item_parse_endpoints(monkeypatch) -> None:
             assert len(body["item"]["mods"]) == 2
             assert body["item"]["mods"][0]["side"] == "prefix"
             assert body["item"]["mods"][1]["side"] == "suffix"
+
+
+def test_health_exposes_google_client_id_and_bookmark_ui(monkeypatch) -> None:
+    monkeypatch.delenv("APP_ACCESS_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
+
+    with TestClient(app) as client:
+        h1 = client.get("/api/health")
+        assert h1.status_code == 200
+        assert h1.json()["google_client_id"] == ""
+
+        monkeypatch.setenv("GOOGLE_CLIENT_ID", "123456.apps.googleusercontent.com")
+        h2 = client.get("/api/health")
+        assert h2.status_code == 200
+        assert h2.json()["google_client_id"] == "123456.apps.googleusercontent.com"
+
+        home = client.get("/")
+        assert home.status_code == 200
+        for marker in (
+            'id="btn-bm-import"',
+            'id="btn-bm-export"',
+            'id="btn-bm-gdrive-load"',
+            'id="btn-bm-gdrive-save"',
+            'id="bm-tree"',
+            'id="cfg-google-client-id"',
+            "https://www.googleapis.com/auth/drive.file",
+        ):
+            assert marker in home.text
