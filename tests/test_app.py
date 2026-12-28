@@ -1595,7 +1595,7 @@ def test_health_exposes_google_client_id_and_bookmark_ui(monkeypatch) -> None:
             'id="btn-bm-gdrive-load"',
             'id="btn-bm-gdrive-save"',
             'id="bm-tree"',
-            'id="cfg-google-client-id"',
             "https://www.googleapis.com/auth/drive.file",
         ):
             assert marker in home.text
+        assert 'id="cfg-google-client-id"' not in home.text

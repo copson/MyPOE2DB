@@ -1115,10 +1115,6 @@
           <label for="cfg-baseurl">OpenAI Base URL（選填）</label>
           <input id="cfg-baseurl" type="text" placeholder="例如 https://api.deepseek.com/v1" />
         </div>
-        <div class="field">
-          <label for="cfg-google-client-id">Google Drive Client ID（選填・伺服器已設時自動帶入）</label>
-          <input id="cfg-google-client-id" type="text" placeholder="xxxxxx.apps.googleusercontent.com" />
-        </div>
       </div>
       <div class="hint">
         建議將 <code>GEMINI_API_KEY</code> 或 <code>OPENAI_API_KEY</code> 設在 Hugging Face Space 的
@@ -1643,10 +1639,6 @@
         }
         if (typeof data.google_client_id === "string") {
           serverGoogleClientId = data.google_client_id.trim();
-          const gidInput = $("cfg-google-client-id");
-          if (gidInput && !gidInput.value.trim() && serverGoogleClientId) {
-            gidInput.placeholder = "伺服器已設定 Google Client ID";
-          }
         }
         if (Array.isArray(data.leagues) && data.leagues.length) {
           const leagueEl = $("cfg-league");
@@ -2740,7 +2732,6 @@
 
     // === Poe Market Zh Bookmarks Cloud Library (Google Drive drive.file) ===
     const PMZ_CACHE_KEY = "poe2brain_pmz_backup_v1";
-    const GDRIVE_CID_KEY = "poe2_cfg_google_client_id";
     const GDRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
     const GDRIVE_FILENAME = "MyPOE2DB-poe-market-zh-backup.json";
     const PMZ_SUBDOMAIN_LANGS = new Set(["br", "ru", "th", "de", "fr", "es", "jp"]);
@@ -2755,16 +2746,8 @@
     let gdriveFileId = null;
     let gisLoadPromise = null;
 
-    const savedGid = localStorage.getItem(GDRIVE_CID_KEY);
-    if (savedGid !== null) $("cfg-google-client-id").value = savedGid;
-    $("cfg-google-client-id").addEventListener("change", () => {
-      localStorage.setItem(GDRIVE_CID_KEY, $("cfg-google-client-id").value.trim());
-      gdriveToken = null;
-      gdriveTokenExpiry = 0;
-    });
-
     function getEffectiveGoogleClientId() {
-      return ($("cfg-google-client-id").value || "").trim() || serverGoogleClientId;
+      return serverGoogleClientId;
     }
 
     function setBmStatus(html, tone = "") {
@@ -2997,7 +2980,7 @@
     async function requestGdriveToken(forceConsent = false) {
       const clientId = getEffectiveGoogleClientId();
       if (!clientId) {
-        throw new Error("尚未設定 GOOGLE_CLIENT_ID。請在 Cloud Run 環境變數設定 GOOGLE_CLIENT_ID，或於右上角「⚙️ 設定」填入 Google Drive Client ID。");
+        throw new Error("尚未設定 GOOGLE_CLIENT_ID，請由管理員於伺服器環境變數設定。");
       }
       if (gdriveToken && Date.now() < gdriveTokenExpiry - 60000 && !forceConsent) {
         return gdriveToken;
