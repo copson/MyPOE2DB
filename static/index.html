@@ -1269,7 +1269,7 @@
             <textarea id="item-raw-text" rows="3" placeholder="也可直接貼上遊戲內 Ctrl+C 複製的裝備文字（選填，可搭配截圖提高準確率）…"></textarea>
           </div>
           <div class="row" style="align-items:center">
-            <button id="btn-item-parse" class="btn primary" type="button">🔍 解析裝備詞條</button>
+            <button id="btn-item-parse" class="btn primary" type="button">🔍 解析裝備並查價</button>
             <span class="share-note">使用目前設定的 Gemini／OpenAI 視覺模型辨識，需已配置 API Key</span>
           </div>
           <div id="item-parsed-box" class="parsed-item-box"></div>
@@ -1512,7 +1512,7 @@
       renderImagePreview($("chat-image-preview"), pendingChatImage, label, () => setPendingChatImage(null));
     }
 
-    function setPendingToolImage(dataUrl, label = "已載入裝備截圖，請點擊「解析裝備詞條」") {
+    function setPendingToolImage(dataUrl, label = "已載入裝備截圖，請點擊「解析裝備並查價」") {
       pendingToolImage = dataUrl || null;
       renderImagePreview($("item-img-preview"), pendingToolImage, label, () => setPendingToolImage(null));
     }
@@ -2739,7 +2739,7 @@
             <option value="0.8">容差 80%（一般）</option>
             <option value="0.7">容差 70%（較寬）</option>
           </select>
-          <button id="btn-item-price-check" class="btn primary" type="button">💰 立即查市集行情</button>
+          <button id="btn-item-price-check" class="btn primary" type="button">💰 重新查市集行情</button>
           <button id="btn-item-ai-price" class="btn" type="button">🤖 AI 深度估價</button>
         </div>` +
         `<div id="item-price-out" class="price-result-box"></div>` +
@@ -2873,7 +2873,7 @@
           outEl.innerHTML = `<div style="color:var(--red)">請求失敗：${esc(err.message)}</div>`;
         } finally {
           priceBtn.disabled = false;
-          priceBtn.textContent = "💰 立即查市集行情";
+          priceBtn.textContent = "💰 重新查市集行情";
         }
         return;
       }
@@ -2954,7 +2954,7 @@
       e.preventDefault();
       try {
         const dataUrl = await compressImageBlob(imgFile);
-        setPendingToolImage(dataUrl, "已貼上剪貼簿裝備截圖，點擊「解析裝備詞條」開始辨識");
+        setPendingToolImage(dataUrl, "已貼上剪貼簿裝備截圖，點擊「解析裝備並查價」開始辨識");
       } catch (err) {
         $("item-parsed-box").innerHTML = `<div class="hint" style="color:var(--red)">貼上圖片失敗：${esc(err.message)}</div>`;
       }
@@ -2964,7 +2964,7 @@
       if (!file) return;
       try {
         const dataUrl = await compressImageBlob(file);
-        setPendingToolImage(dataUrl, `已載入：${file.name}，點擊「解析裝備詞條」開始辨識`);
+        setPendingToolImage(dataUrl, `已載入：${file.name}，點擊「解析裝備並查價」開始辨識`);
       } catch (err) {
         $("item-parsed-box").innerHTML = `<div class="hint" style="color:var(--red)">讀取圖片失敗：${esc(err.message)}</div>`;
       } finally {
@@ -3000,11 +3000,13 @@
           return;
         }
         renderParsedItem(data.item);
+        const autoPriceBtn = $("btn-item-price-check");
+        if (autoPriceBtn) autoPriceBtn.click();
       } catch (err) {
         $("item-parsed-box").innerHTML = `<div class="hint" style="color:var(--red)">請求失敗：${esc(err.message)}</div>`;
       } finally {
         $("btn-item-parse").disabled = false;
-        $("btn-item-parse").textContent = "🔍 解析裝備詞條";
+        $("btn-item-parse").textContent = "🔍 解析裝備並查價";
       }
     });
 
