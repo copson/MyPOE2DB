@@ -3220,30 +3220,22 @@ def _normalize_parsed_item(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def parse_item_vision(
+async def _call_vision_json(
     *,
-    image_data: str | None = None,
-    item_text: str | None = None,
+    system_prompt: str,
+    user_prompt: str,
+    image_pair: tuple[str, str] | None,
     provider: str | None = None,
     model: str | None = None,
     api_key: str | None = None,
     base_url: str | None = None,
-) -> dict[str, Any]:
-    image_pair = _parse_image_data_url(image_data)
-    raw_item_text = (item_text or "").strip()
-    if image_pair is None and not raw_item_text:
-        raise ValueError("請上傳裝備截圖，或貼上遊戲內複製的裝備文字。")
-
+) -> tuple[dict[str, Any], str, str]:
     chosen_provider, resolved_key, resolved_model, resolved_base = _resolve_provider_and_creds(
         provider=provider,
         model=model,
         api_key=api_key,
         base_url=base_url,
     )
-
-    user_prompt = "請解析這件 PoE2 裝備的所有屬性與詞綴並只回傳純 JSON。"
-    if raw_item_text:
-        user_prompt += f"\n\n補充裝備文字：\n{raw_item_text[:12000]}"
 
     raw_reply = ""
     used_model = resolved_model
@@ -3266,7 +3258,7 @@ async def parse_item_vision(
                     client.interactions.create,
                     model=cand,
                     input=gem_input,
-                    system_instruction=_ITEM_PARSE_SYSTEM_PROMPT,
+                    system_instruction=system_prompt,
                     store=False,
                 )
                 raw_reply = _extract_gemini_text(interaction)
@@ -3279,7 +3271,7 @@ async def parse_item_vision(
                     continue
                 raise
         if last_err is not None:
-            raise RuntimeError(f"Gemini 解析裝備失敗：{last_err}") from last_err
+            raise RuntimeError(f"Gemini 視覺解析失敗：{last_err}") from last_err
     else:
         from openai import OpenAI
 
@@ -3299,7 +3291,7 @@ async def parse_item_vision(
             client.chat.completions.create,
             model=resolved_model,
             messages=[
-                {"role": "system", "content": _ITEM_PARSE_SYSTEM_PROMPT},
+                {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_content},
             ],
         )
@@ -3308,10 +3300,518 @@ async def parse_item_vision(
     parsed = _extract_json_object(raw_reply)
     if not parsed:
         raise RuntimeError(f"模型未回傳有效 JSON，請重試。原始輸出：{raw_reply[:240]}")
+    return parsed, chosen_provider, used_model
 
+
+async def parse_item_vision(
+    *,
+    image_data: str | None = None,
+    item_text: str | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    image_pair = _parse_image_data_url(image_data)
+    raw_item_text = (item_text or "").strip()
+    if image_pair is None and not raw_item_text:
+        raise ValueError("請上傳裝備截圖，或貼上遊戲內複製的裝備文字。")
+
+    user_prompt = "請解析這件 PoE2 裝備的所有屬性與詞綴並只回傳純 JSON。"
+    if raw_item_text:
+        user_prompt += f"\n\n補充裝備文字：\n{raw_item_text[:12000]}"
+
+    parsed, chosen_provider, used_model = await _call_vision_json(
+        system_prompt=_ITEM_PARSE_SYSTEM_PROMPT,
+        user_prompt=user_prompt,
+        image_pair=image_pair,
+        provider=provider,
+        model=model,
+        api_key=api_key,
+        base_url=base_url,
+    )
     return {
         "ok": True,
         "item": _normalize_parsed_item(parsed),
+        "provider": chosen_provider,
+        "model": used_model,
+    }
+
+
+_ITEM_CLASS_TO_TRADE_CATEGORY: dict[str, str] = {
+    "boots": "armour.boots",
+    "body armour": "armour.chest",
+    "body armor": "armour.chest",
+    "chest": "armour.chest",
+    "helmet": "armour.helmet",
+    "gloves": "armour.gloves",
+    "shield": "armour.shield",
+    "buckler": "armour.shield",
+    "focus": "armour.focus",
+    "quiver": "armour.quiver",
+    "ring": "accessory.ring",
+    "amulet": "accessory.amulet",
+    "belt": "accessory.belt",
+    "bow": "weapon.bow",
+    "crossbow": "weapon.crossbow",
+    "wand": "weapon.wand",
+    "staff": "weapon.staff",
+    "quarterstaff": "weapon.warstaff",
+    "warstaff": "weapon.warstaff",
+    "sceptre": "weapon.sceptre",
+    "spear": "weapon.spear",
+    "mace": "weapon.onemace",
+    "flail": "weapon.flail",
+    "jewel": "jewel",
+}
+
+
+def _item_class_to_trade_category(item_class: str) -> str | None:
+    key = (item_class or "").strip().lower()
+    if not key:
+        return None
+    if key in _ITEM_CLASS_TO_TRADE_CATEGORY:
+        return _ITEM_CLASS_TO_TRADE_CATEGORY[key]
+    for k, v in _ITEM_CLASS_TO_TRADE_CATEGORY.items():
+        if k in key:
+            return v
+    return None
+
+
+def _to_float_safe(val: Any) -> float | None:
+    if isinstance(val, bool) or val is None:
+        return None
+    if isinstance(val, (int, float)):
+        return float(val) if val >= 0 else None
+    m = re.search(r"(\d+(?:\.\d+)?)", str(val).replace(",", ""))
+    if not m:
+        return None
+    try:
+        return float(m.group(1))
+    except ValueError:
+        return None
+
+
+def _extract_currency_rate_exalted(payload: Any) -> tuple[float | None, str]:
+    """Best-effort extraction of Exalted-equivalent unit price and short label."""
+    if not isinstance(payload, dict):
+        return None, ""
+    div_val = _to_float_safe(payload.get("divine")) or _to_float_safe(payload.get("price_divine"))
+    ex_val = (
+        _to_float_safe(payload.get("exalted"))
+        or _to_float_safe(payload.get("price_exalted"))
+        or _to_float_safe(payload.get("exalted_value"))
+        or _to_float_safe(payload.get("exalted_price"))
+        or _to_float_safe(payload.get("chaos_value"))
+    )
+    if ex_val is not None and ex_val > 0:
+        label = f"約 {ex_val:g} E" + (f"（≈ {div_val:g} D）" if div_val and div_val >= 0.1 else "")
+        return ex_val, label
+    if div_val is not None and div_val > 0:
+        return div_val * 100.0, f"約 {div_val:g} D"
+
+    # Nested item/price/rates dict
+    for key in ("price", "rate", "item", "data", "result", "currency"):
+        sub = payload.get(key)
+        if isinstance(sub, dict):
+            nested_ex, nested_lbl = _extract_currency_rate_exalted(sub)
+            if nested_ex is not None:
+                return nested_ex, nested_lbl
+    if isinstance(payload.get("value"), (int, float)) and not isinstance(payload.get("value"), bool):
+        cur = str(payload.get("currency") or payload.get("unit") or "E").strip()
+        v = float(payload["value"])
+        if v > 0:
+            if "div" in cur.lower():
+                return v * 100.0, f"約 {v:g} D"
+            return v, f"約 {v:g} {cur}"
+
+    # Listings fallback
+    listings = payload.get("listings") or payload.get("sample_listings") or payload.get("entries")
+    if isinstance(listings, list) and listings:
+        parsed_first = _normalize_sample_listings(listings)
+        if parsed_first:
+            p0 = parsed_first[0]
+            amt = _to_float_safe(p0.get("price"))
+            cur = str(p0.get("currency") or "exalted").lower()
+            if amt is not None and amt > 0:
+                if "div" in cur:
+                    return amt * 100.0, f"最低 {amt:g} D"
+                short_cur = "E" if "ex" in cur else ("C" if "ch" in cur else cur.upper()[:3])
+                return amt, f"最低 {amt:g} {short_cur}"
+    return None, ""
+
+
+def _normalize_sample_listings(raw_listings: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_listings, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for entry in raw_listings[:5]:
+        if not isinstance(entry, dict):
+            continue
+        price_obj = entry.get("price")
+        if isinstance(price_obj, dict):
+            amount = price_obj.get("amount") or price_obj.get("value")
+            currency = price_obj.get("currency") or ""
+        else:
+            amount = entry.get("price") or entry.get("amount")
+            currency = entry.get("currency") or ""
+        name = entry.get("name") or entry.get("item_name") or entry.get("base_type") or ""
+        summary = entry.get("summary") or entry.get("note") or ""
+        if not summary and isinstance(entry.get("mods"), list):
+            summary = " / ".join(str(m) for m in entry["mods"][:3])
+        out.append(
+            {
+                "price": amount,
+                "currency": str(currency).strip(),
+                "seller": str(entry.get("seller") or entry.get("account") or "").strip(),
+                "name": str(name).strip(),
+                "summary": str(summary).strip()[:160],
+            }
+        )
+    return out
+
+
+async def _resolve_active_league(league: str | None) -> str:
+    chosen = (league or "").strip()
+    if chosen:
+        return chosen
+    default_league, _ = await get_live_leagues_info()
+    return default_league or "Standard"
+
+
+async def _fetch_trade_sample(args: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    raw, is_err, _ = await invoke_mcp_tool("full", "poe2_trade_link", args)
+    if is_err:
+        return None, str(raw)[:260]
+    data = _safe_json_loads(raw)
+    if isinstance(data, dict):
+        return data, ""
+    return None, str(raw)[:260]
+
+
+async def direct_item_price_check(
+    *,
+    item: dict[str, Any],
+    selected_mods: list[dict[str, Any]] | None = None,
+    tolerance: float = 0.8,
+    league: str | None = None,
+) -> dict[str, Any]:
+    """Quick Mode-A price lookup for a parsed PoE2 item via live poe2brain tools."""
+    active_league = await _resolve_active_league(league)
+    name = str(item.get("name") or "").strip()
+    base_en = str(item.get("base_type_en") or "").strip()
+    base_zh = str(item.get("base_type_zh") or "").strip()
+    item_class = str(item.get("item_class") or "").strip()
+    rarity = str(item.get("rarity") or "Rare").strip()
+    rarity_l = rarity.lower()
+    ilvl = item.get("ilvl")
+
+    query_name = name if rarity_l == "unique" and name else (base_en or base_zh or name)
+    is_stackable = rarity_l in ("currency", "omen", "gem", "rune", "fragment") or any(
+        k in item_class.lower() for k in ("currency", "omen", "rune", "soul core", "fragment", "gem")
+    )
+
+    currency_data: Any = None
+    trade_data: dict[str, Any] | None = None
+    raw_error = ""
+    trade_url = ""
+    sample_listings: list[dict[str, Any]] = []
+    summary_parts: list[str] = []
+
+    if is_stackable and query_name:
+        raw_c, is_err_c, _ = await invoke_mcp_tool(
+            "full", "poe2_currency_price", {"item": query_name, "league": active_league}
+        )
+        if not is_err_c:
+            currency_data = _safe_json_loads(raw_c)
+            ex_val, ex_lbl = _extract_currency_rate_exalted(currency_data)
+            if ex_lbl:
+                summary_parts.append(f"{query_name} 即時行情：{ex_lbl}（{active_league}）")
+        else:
+            raw_error = str(raw_c)[:220]
+
+        if not summary_parts:
+            trade_data, t_err = await _fetch_trade_sample(
+                {"base_type": query_name, "league": active_league, "fetch_sample": 5, "sort": "price_asc"}
+            )
+            if t_err and not raw_error:
+                raw_error = t_err
+    elif rarity_l == "unique" and name:
+        trade_data, t_err = await _fetch_trade_sample(
+            {"unique_name": name, "league": active_league, "fetch_sample": 5, "sort": "price_asc"}
+        )
+        if trade_data is None and (base_en or name):
+            trade_data, t_err2 = await _fetch_trade_sample(
+                {"base_type": base_en or name, "league": active_league, "fetch_sample": 5, "sort": "price_asc"}
+            )
+            raw_error = t_err2 or t_err
+        elif t_err:
+            raw_error = t_err
+    else:
+        args: dict[str, Any] = {
+            "league": active_league,
+            "fetch_sample": 5,
+            "sort": "price_asc",
+        }
+        if base_en:
+            args["base_type"] = base_en
+        else:
+            cat = _item_class_to_trade_category(item_class)
+            if cat:
+                args["category"] = cat
+        if isinstance(ilvl, (int, float)) and not isinstance(ilvl, bool) and ilvl >= 78:
+            args["min_ilvl"] = int(ilvl)
+        trade_data, raw_error = await _fetch_trade_sample(args)
+
+    if isinstance(trade_data, dict):
+        trade_url = str(trade_data.get("trade_url") or trade_data.get("prefilled_url") or "").strip()
+        sample_listings = _normalize_sample_listings(
+            trade_data.get("sample_listings") or trade_data.get("listings")
+        )
+        if sample_listings:
+            prices = [
+                f"{l['price']} {l['currency']}".strip()
+                for l in sample_listings
+                if l.get("price") not in (None, "")
+            ]
+            if prices:
+                summary_parts.append(
+                    f"找到 {len(sample_listings)} 筆架上樣本（最低約 {prices[0]}，前段：{', '.join(prices[:3])}）。"
+                )
+        elif trade_url:
+            summary_parts.append("已產生官方市集連結，目前未抓到架上樣本（可能被官網限流或條件過嚴）。")
+
+    if selected_mods:
+        summary_parts.append(
+            f"已勾選 {len(selected_mods)} 條詞綴（容差 {int(round(tolerance * 100))}%）；若需依詞綴數值精準篩價，可點「🤖 AI 深度估價」。"
+        )
+
+    if not summary_parts:
+        summary_parts.append(
+            f"暫時無法取得 {query_name or '該物品'} 的即時價格。"
+            + (f" 原因：{raw_error[:140]}" if raw_error else "")
+        )
+
+    return {
+        "ok": True,
+        "league": active_league,
+        "query_name": query_name,
+        "trade_url": trade_url,
+        "sample_listings": sample_listings,
+        "currency_data": currency_data,
+        "summary_zh": " ".join(summary_parts),
+        "raw_error": raw_error,
+    }
+
+
+_PANEL_PARSE_SYSTEM_PROMPT = """你是《流放之路 2》（Path of Exile 2）PS5 電視翻拍與遊戲截圖面板解析器。
+請仔細辨識畫面中的遊戲面板（祭祀「恩賜之物」獎勵清單、靈魂之井三選一褻瀆詞綴、符文塑形／遠征／通貨清單），**只輸出合法的純 JSON 物件**（不要加任何前言、解釋或額外文字），格式如下：
+{
+  "panel_type": "ritual | well | rune | other",
+  "summary_zh": "1-2 句台灣繁體中文整體判讀與優先拿取建議",
+  "entries": [
+    {
+      "name_zh": "台灣繁體中文物品名稱",
+      "name_en": "Official English Item Name",
+      "kind": "currency | omen | unique | rune | fragment | rare | other",
+      "stack": 1,
+      "tribute_cost": 1200,
+      "note_zh": "簡短補充（如底材、堆疊或詞綴亮點）"
+    }
+  ],
+  "options": [
+    {
+      "index": 1,
+      "side": "prefix | suffix | unknown",
+      "tier_est": "T1",
+      "text_zh": "台灣繁體中文褻瀆詞綴",
+      "text_en": "Official English Mod",
+      "rating": "S | A | B | C",
+      "reason_zh": "簡短選擇理由與適用流派"
+    }
+  ]
+}
+規則：
+- 若為**祭祀（恩賜之物）／符文塑形／通貨獎勵清單**，請把畫面上看得清楚的每個物品都填入 `entries`（`options` 留空陣列），並盡量給出正確的 `name_en` 方便查詢即時行情；看不清貢禮價格時 `tribute_cost` 填 `null`。
+- 若為**靈魂之井三選一揭露面板**，`panel_type` 填 `"well"`，把 3 個選項填入 `options`（`entries` 留空陣列），依 PoE2 1.0 實戰價值給出 `S / A / B / C` 評級與原因。
+- 若截圖顯示為簡體中文，請將中文欄位轉為台灣繁體中文。
+"""
+
+
+def _normalize_panel_result(raw: dict[str, Any], forced_mode: str = "auto") -> dict[str, Any]:
+    mode_l = (forced_mode or "auto").strip().lower()
+    raw_type = str(raw.get("panel_type") or "other").strip().lower()
+    if mode_l in ("ritual", "well", "rune"):
+        panel_type = mode_l
+    elif raw_type in ("ritual", "well", "rune", "other"):
+        panel_type = raw_type
+    elif "well" in raw_type or "靈魂" in raw_type:
+        panel_type = "well"
+    elif "ritual" in raw_type or "祭祀" in raw_type:
+        panel_type = "ritual"
+    elif "rune" in raw_type or "符文" in raw_type:
+        panel_type = "rune"
+    else:
+        panel_type = "well" if (raw.get("options") and not raw.get("entries")) else "other"
+
+    entries_out: list[dict[str, Any]] = []
+    for e in raw.get("entries") if isinstance(raw.get("entries"), list) else []:
+        if not isinstance(e, dict):
+            continue
+        name_zh = str(e.get("name_zh") or "").strip()
+        name_en = str(e.get("name_en") or "").strip()
+        if not name_zh and not name_en:
+            continue
+        kind_raw = str(e.get("kind") or "other").strip().lower()
+        if kind_raw not in ("currency", "omen", "unique", "rune", "fragment", "rare", "other"):
+            kind_raw = "other"
+        stack_raw = e.get("stack")
+        stack_val = int(stack_raw) if isinstance(stack_raw, (int, float)) and not isinstance(stack_raw, bool) and stack_raw >= 1 else 1
+        trib_raw = e.get("tribute_cost")
+        trib_val = int(trib_raw) if isinstance(trib_raw, (int, float)) and not isinstance(trib_raw, bool) and trib_raw >= 0 else None
+        entries_out.append(
+            {
+                "name_zh": name_zh,
+                "name_en": name_en,
+                "kind": kind_raw,
+                "stack": stack_val,
+                "tribute_cost": trib_val,
+                "note_zh": str(e.get("note_zh") or "").strip(),
+                "unit_exalted": None,
+                "total_exalted": None,
+                "price_label": "",
+                "trade_url": "",
+            }
+        )
+
+    options_out: list[dict[str, Any]] = []
+    for idx, o in enumerate(raw.get("options") if isinstance(raw.get("options"), list) else [], 1):
+        if not isinstance(o, dict):
+            continue
+        side_raw = str(o.get("side") or "unknown").strip().lower()
+        if side_raw not in ("prefix", "suffix", "unknown"):
+            side_raw = "prefix" if "pre" in side_raw or "前" in side_raw else (
+                "suffix" if "suf" in side_raw or "後" in side_raw or "后" in side_raw else "unknown"
+            )
+        rating_raw = str(o.get("rating") or "B").strip().upper()[:1]
+        if rating_raw not in ("S", "A", "B", "C"):
+            rating_raw = "B"
+        options_out.append(
+            {
+                "index": idx,
+                "side": side_raw,
+                "tier_est": str(o.get("tier_est") or "").strip(),
+                "text_zh": str(o.get("text_zh") or "").strip(),
+                "text_en": str(o.get("text_en") or "").strip(),
+                "rating": rating_raw,
+                "reason_zh": str(o.get("reason_zh") or "").strip(),
+            }
+        )
+
+    return {
+        "panel_type": panel_type,
+        "summary_zh": str(raw.get("summary_zh") or "").strip(),
+        "entries": entries_out,
+        "options": options_out,
+    }
+
+
+async def analyze_panel_vision(
+    *,
+    image_data: str,
+    mode: str = "auto",
+    league: str | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    """Mode-B: Parse PS5 TV photo/screenshot of Ritual, Well of Souls, or Rune panels and rank by live price."""
+    image_pair = _parse_image_data_url(image_data)
+    if image_pair is None:
+        raise ValueError("請拍攝或上傳面板照片。")
+
+    active_league = await _resolve_active_league(league)
+    mode_hint_map = {
+        "ritual": "祭祀（恩賜之物）獎勵面板",
+        "well": "靈魂之井三選一褻瀆詞綴面板",
+        "rune": "符文塑形／遠征／通貨清單面板",
+        "auto": "請自動判斷是祭祀、靈魂之井三選一或符文塑形／通貨面板",
+    }
+    mode_key = (mode or "auto").strip().lower()
+    hint_txt = mode_hint_map.get(mode_key, mode_hint_map["auto"])
+    user_prompt = f"請辨識這張 PoE2 面板畫面（提示：{hint_txt}），只輸出純 JSON。"
+
+    parsed, chosen_provider, used_model = await _call_vision_json(
+        system_prompt=_PANEL_PARSE_SYSTEM_PROMPT,
+        user_prompt=user_prompt,
+        image_pair=image_pair,
+        provider=provider,
+        model=model,
+        api_key=api_key,
+        base_url=base_url,
+    )
+    panel = _normalize_panel_result(parsed, forced_mode=mode_key)
+
+    if panel["panel_type"] != "well" and panel["entries"]:
+        sem = asyncio.Semaphore(3)
+        priceable_kinds = {"currency", "omen", "rune", "fragment", "unique"}
+        targets = [e for e in panel["entries"] if e["kind"] in priceable_kinds][:10]
+
+        async def _price_entry(entry: dict[str, Any]) -> None:
+            q_name = entry["name_en"] or entry["name_zh"]
+            if not q_name:
+                return
+            async with sem:
+                try:
+                    if entry["kind"] == "unique":
+                        t_data, _ = await _fetch_trade_sample(
+                            {"unique_name": q_name, "league": active_league, "fetch_sample": 3, "sort": "price_asc"}
+                        )
+                        if isinstance(t_data, dict):
+                            entry["trade_url"] = str(t_data.get("trade_url") or t_data.get("prefilled_url") or "").strip()
+                            listings = _normalize_sample_listings(
+                                t_data.get("sample_listings") or t_data.get("listings")
+                            )
+                            if listings:
+                                amt = _to_float_safe(listings[0].get("price"))
+                                cur = str(listings[0].get("currency") or "exalted").lower()
+                                if amt is not None and amt > 0:
+                                    unit_ex = amt * 100.0 if "div" in cur else amt
+                                    entry["unit_exalted"] = round(unit_ex, 2)
+                                    entry["total_exalted"] = round(unit_ex * entry["stack"], 2)
+                                    cur_short = "D" if "div" in cur else ("E" if "ex" in cur else cur.upper()[:3])
+                                    entry["price_label"] = f"最低 {amt:g} {cur_short}"
+                    else:
+                        raw_c, is_err_c, _ = await invoke_mcp_tool(
+                            "full", "poe2_currency_price", {"item": q_name, "league": active_league}
+                        )
+                        if not is_err_c:
+                            c_data = _safe_json_loads(raw_c)
+                            ex_val, ex_lbl = _extract_currency_rate_exalted(c_data)
+                            if ex_val is not None and ex_val > 0:
+                                entry["unit_exalted"] = round(ex_val, 2)
+                                entry["total_exalted"] = round(ex_val * entry["stack"], 2)
+                                entry["price_label"] = ex_lbl or f"約 {ex_val:g} E"
+                            if isinstance(c_data, dict) and c_data.get("trade_url"):
+                                entry["trade_url"] = str(c_data["trade_url"]).strip()
+                except Exception:
+                    pass
+
+        await asyncio.gather(*(_price_entry(e) for e in targets))
+        for e in panel["entries"]:
+            if not e["price_label"]:
+                e["price_label"] = "待查 / 稀有裝備" if e["kind"] == "rare" else "無即時價格"
+
+        panel["entries"].sort(
+            key=lambda e: (1 if e["total_exalted"] is not None else 0, e["total_exalted"] or 0.0),
+            reverse=True,
+        )
+
+    return {
+        "ok": True,
+        "league": active_league,
+        "panel": panel,
         "provider": chosen_provider,
         "model": used_model,
     }

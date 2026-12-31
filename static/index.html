@@ -632,6 +632,101 @@
       background: rgba(52, 211, 153, 0.2);
       color: var(--green);
     }
+    .mod-toggle-btn.active-price {
+      border-color: rgba(96, 165, 250, 0.8);
+      background: rgba(96, 165, 250, 0.2);
+      color: var(--blue);
+    }
+    .price-result-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 13px;
+      line-height: 1.5;
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .price-result-box.show { display: flex; }
+    .price-sample-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-top: 4px;
+    }
+    .price-sample-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 8px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .panel-mode-btn.active {
+      border-color: var(--gold);
+      background: var(--gold-dim);
+      color: var(--gold);
+    }
+    .panel-rank-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .panel-rank-row {
+      display: grid;
+      grid-template-columns: 38px 1fr auto;
+      align-items: center;
+      gap: 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 12px;
+    }
+    .panel-rank-row.top-pick {
+      border-color: rgba(212, 162, 76, 0.75);
+      background: rgba(212, 162, 76, 0.08);
+    }
+    .rank-num {
+      font-weight: 800;
+      font-size: 14px;
+      color: var(--muted);
+      text-align: center;
+    }
+    .panel-rank-row.top-pick .rank-num { color: var(--gold); }
+    .rank-price {
+      text-align: right;
+      font-weight: 700;
+      font-size: 13px;
+      color: var(--green);
+      white-space: nowrap;
+    }
+    .well-opt-card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .rating-badge {
+      display: inline-block;
+      min-width: 24px;
+      text-align: center;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      margin-right: 6px;
+    }
+    .rating-badge.rate-S { background: rgba(212, 162, 76, 0.25); color: #f6d58b; border: 1px solid rgba(212, 162, 76, 0.7); }
+    .rating-badge.rate-A { background: rgba(52, 211, 153, 0.2); color: var(--green); border: 1px solid rgba(52, 211, 153, 0.55); }
+    .rating-badge.rate-B { background: rgba(96, 165, 250, 0.18); color: var(--blue); border: 1px solid rgba(96, 165, 250, 0.5); }
+    .rating-badge.rate-C { background: rgba(154, 165, 184, 0.15); color: var(--muted); border: 1px solid var(--border); }
 
     /* Direct Toolbox */
     .tool-grid {
@@ -1161,11 +1256,13 @@
     <section id="panel-tools" class="tab-panel">
       <div class="tool-grid">
         <div class="card" style="grid-column: 1 / -1;">
-          <h3>🛠️ 裝備截圖做裝助手（解析詞條・指定洗詞建議）</h3>
+          <h3>📸 裝備拍照查價・做裝助手（支援 PS5 拍電視）</h3>
           <div class="row" style="align-items:center">
+            <input id="item-camera-file" type="file" accept="image/*" capture="environment" style="display:none" />
+            <button id="btn-item-camera" class="btn primary" type="button">📸 拍電視查價</button>
             <input id="item-img-file" type="file" accept="image/*" style="display:none" />
-            <button id="btn-item-img" class="btn" type="button">📷 上傳裝備截圖</button>
-            <div id="item-paste-zone" class="item-paste-zone" tabindex="0">點擊選圖，或點此處按 Ctrl+V 直接貼上裝備截圖</div>
+            <button id="btn-item-img" class="btn" type="button">🖼️ 上傳裝備截圖</button>
+            <div id="item-paste-zone" class="item-paste-zone" tabindex="0">拍完自動解析，或點此處按 Ctrl+V 貼上截圖</div>
           </div>
           <div id="item-img-preview" class="img-preview-bar" style="display:none"></div>
           <div class="field">
@@ -1176,6 +1273,28 @@
             <span class="share-note">使用目前設定的 Gemini／OpenAI 視覺模型辨識，需已配置 API Key</span>
           </div>
           <div id="item-parsed-box" class="parsed-item-box"></div>
+        </div>
+        <div class="card" style="grid-column: 1 / -1;">
+          <h3>🎯 PS5 面板拍照排行（祭祀恩賜・靈魂之井・符文塑形）</h3>
+          <div class="chips" style="margin-bottom:0">
+            <button class="chip panel-mode-btn active" type="button" data-mode="auto">自動偵測</button>
+            <button class="chip panel-mode-btn" type="button" data-mode="ritual">祭祀（恩賜之物）</button>
+            <button class="chip panel-mode-btn" type="button" data-mode="well">靈魂之井（三選一）</button>
+            <button class="chip panel-mode-btn" type="button" data-mode="rune">符文塑形 / 通貨清單</button>
+          </div>
+          <div class="row" style="align-items:center">
+            <input id="panel-camera-file" type="file" accept="image/*" capture="environment" style="display:none" />
+            <button id="btn-panel-camera" class="btn primary" type="button">📸 拍電視面板</button>
+            <input id="panel-img-file" type="file" accept="image/*" style="display:none" />
+            <button id="btn-panel-img" class="btn" type="button">🖼️ 選截圖</button>
+            <div id="panel-paste-zone" class="item-paste-zone" tabindex="0">拍完自動辨識，或點此按 Ctrl+V 貼上面板截圖</div>
+          </div>
+          <div id="panel-img-preview" class="img-preview-bar" style="display:none"></div>
+          <div class="row" style="align-items:center">
+            <button id="btn-panel-analyze" class="btn primary" type="button">🔍 辨識並由貴到便宜排行</button>
+            <span class="share-note">拍電視請盡量正面對焦，避免強光反光；價格依頂部所選賽季即時查詢</span>
+          </div>
+          <div id="panel-out" class="parsed-item-box"></div>
         </div>
         <div class="card" style="grid-column: 1 / -1;">
           <h3>🔖 市集書籤雲端庫（相容 Poe Market Zh・Google Drive）</h3>
@@ -1325,6 +1444,10 @@
     let pendingToolImage = null;
     let lastParsedItem = null;
     const modActions = new Map();
+    const priceSelectedMods = new Set();
+    let pendingPanelImage = null;
+    let panelMode = "auto";
+    let lastPanelResult = null;
 
     async function compressImageBlob(fileOrBlob) {
       return new Promise((resolve, reject) => {
@@ -2566,11 +2689,12 @@
       }
     });
 
-    // Toolbox interactive item crafting assistant
+    // Toolbox interactive item price-check & crafting assistant
     function renderParsedItem(item) {
       const box = $("item-parsed-box");
       lastParsedItem = item;
       modActions.clear();
+      priceSelectedMods.clear();
       const baseLabel = [item.base_type_zh, item.base_type_en ? `(${item.base_type_en})` : ""].filter(Boolean).join(" ") || "未知底材";
       const metaBits = [
         item.rarity ? `稀有度：${item.rarity}` : "",
@@ -2584,17 +2708,21 @@
         : "";
 
       const mods = Array.isArray(item.mods) ? item.mods : [];
+      mods.slice(0, 3).forEach((m) => priceSelectedMods.add(Number(m.index)));
       const modsHtml = mods.length
         ? mods.map((m) => {
+            const idxNum = Number(m.index);
             const sideCls = m.side === "prefix" ? "prefix" : (m.side === "suffix" ? "suffix" : "");
             const sideLbl = m.side === "prefix" ? "前綴" : (m.side === "suffix" ? "後綴" : "詞綴");
             const tierLbl = m.tier ? ` ${m.tier}` : "";
+            const pActive = priceSelectedMods.has(idxNum) ? " active-price" : "";
             return `<div class="parsed-mod-row" data-mod-idx="${esc(m.index)}">
               <div class="parsed-mod-text">
                 <div><span class="side-badge ${sideCls}">#${esc(m.index)} ${sideLbl}${esc(tierLbl)}</span><strong>${esc(m.text_zh || m.text_en)}</strong></div>
                 ${m.text_en && m.text_zh ? `<div class="parsed-mod-en">${esc(m.text_en)}</div>` : ""}
               </div>
               <div class="mod-toggle-group">
+                <button type="button" class="mod-toggle-btn${pActive}" data-mod-idx="${esc(m.index)}" data-act="price">💰 查價</button>
                 <button type="button" class="mod-toggle-btn" data-mod-idx="${esc(m.index)}" data-act="remove">❌ 洗掉</button>
                 <button type="button" class="mod-toggle-btn" data-mod-idx="${esc(m.index)}" data-act="keep">🔒 保留</button>
               </div>
@@ -2604,7 +2732,17 @@
 
       box.innerHTML =
         `<div class="parsed-item-head"><strong>${esc(item.name ? item.name + " · " : "")}${esc(baseLabel)}</strong><div style="font-size:12px;color:var(--muted)">${esc(metaBits)}</div>${impsHtml}</div>` +
-        `<div class="hint" style="margin:0">點擊每條詞綴右側按鈕標記要「❌ 洗掉」或「🔒 保留」，再按下方產生打造建議：</div>` +
+        `<div class="row" style="align-items:center">
+          <select id="item-price-tol" style="max-width:165px" title="稀有裝備詞綴數值篩選容差">
+            <option value="0.8" selected>容差 80%（推薦）</option>
+            <option value="0.9">容差 90%（較嚴）</option>
+            <option value="0.7">容差 70%（較寬）</option>
+          </select>
+          <button id="btn-item-price-check" class="btn primary" type="button">💰 立即查市集行情</button>
+          <button id="btn-item-ai-price" class="btn" type="button">🤖 AI 深度估價</button>
+        </div>` +
+        `<div id="item-price-out" class="price-result-box"></div>` +
+        `<div class="hint" style="margin:0">點擊每條詞綴右側按鈕：<strong>💰 查價</strong>（估價用）、<strong>❌ 洗掉</strong> 或 <strong>🔒 保留</strong>（做裝用）：</div>` +
         `<div class="parsed-mod-list">${modsHtml}</div>` +
         `<div class="row">
           <input id="item-want-mod" type="text" placeholder="想換成的目標詞綴（選填），例如：35% 移速 / +2 投射物等級 / 免疫冰緩" />
@@ -2613,11 +2751,21 @@
         </div>`;
     }
 
-    $("item-parsed-box").addEventListener("click", (e) => {
+    $("item-parsed-box").addEventListener("click", async (e) => {
       const toggleBtn = e.target.closest(".mod-toggle-btn");
       if (toggleBtn) {
         const idx = Number(toggleBtn.dataset.modIdx);
         const act = toggleBtn.dataset.act;
+        if (act === "price") {
+          if (priceSelectedMods.has(idx)) {
+            priceSelectedMods.delete(idx);
+            toggleBtn.classList.remove("active-price");
+          } else {
+            priceSelectedMods.add(idx);
+            toggleBtn.classList.add("active-price");
+          }
+          return;
+        }
         const cur = modActions.get(idx);
         const next = cur === act ? null : act;
         if (next) modActions.set(idx, next);
@@ -2629,11 +2777,84 @@
           if (next === "remove") row.classList.add("state-remove");
           if (next === "keep") row.classList.add("state-keep");
           row.querySelectorAll(".mod-toggle-btn").forEach((b) => {
+            if (b.dataset.act === "price") return;
             b.classList.remove("active-remove", "active-keep");
             if (next === "remove" && b.dataset.act === "remove") b.classList.add("active-remove");
             if (next === "keep" && b.dataset.act === "keep") b.classList.add("active-keep");
           });
         }
+        return;
+      }
+
+      if (e.target.closest("#btn-item-price-check") && lastParsedItem) {
+        const priceBtn = $("btn-item-price-check");
+        const outEl = $("item-price-out");
+        const tol = Number($("item-price-tol") && $("item-price-tol").value) || 0.8;
+        const selectedMods = (Array.isArray(lastParsedItem.mods) ? lastParsedItem.mods : []).filter((m) =>
+          priceSelectedMods.has(Number(m.index))
+        );
+        priceBtn.disabled = true;
+        priceBtn.textContent = "查詢中…";
+        outEl.classList.add("show");
+        outEl.innerHTML = `<div class="hint" style="margin:0">正在依當前賽季查詢市集即時行情…</div>`;
+        try {
+          const res = await apiFetch("/api/tools/item-price", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              item: lastParsedItem,
+              selected_mods: selectedMods,
+              tolerance: tol,
+              league: $("cfg-league").value || null,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) {
+            outEl.innerHTML = `<div style="color:var(--red)">查價失敗：${esc(data.detail || data.error || "未知錯誤")}</div>`;
+            return;
+          }
+          const samples = Array.isArray(data.sample_listings) ? data.sample_listings : [];
+          const sampleHtml = samples.length
+            ? `<div class="price-sample-list">${samples
+                .map((s) => {
+                  const pTxt = [s.price, s.currency].filter((x) => x !== null && x !== undefined && x !== "").join(" ");
+                  const meta = s.summary || s.name || s.seller || "架上掛單";
+                  return `<div class="price-sample-row"><span>${esc(meta)}</span><strong style="color:var(--green);white-space:nowrap">${esc(pTxt || "未標價")}</strong></div>`;
+                })
+                .join("")}</div>`
+            : "";
+          const linkHtml = data.trade_url
+            ? `<div><a href="${esc(data.trade_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--gold);font-weight:700;text-decoration:underline">🔗 開啟官方市集搜尋結果（${esc(data.league || "")}）</a></div>`
+            : "";
+          outEl.innerHTML = `<div>${esc(data.summary_zh || "")}</div>${sampleHtml}${linkHtml}`;
+        } catch (err) {
+          outEl.innerHTML = `<div style="color:var(--red)">請求失敗：${esc(err.message)}</div>`;
+        } finally {
+          priceBtn.disabled = false;
+          priceBtn.textContent = "💰 立即查市集行情";
+        }
+        return;
+      }
+
+      if (e.target.closest("#btn-item-ai-price") && lastParsedItem) {
+        const item = lastParsedItem;
+        const mods = Array.isArray(item.mods) ? item.mods : [];
+        const fmtMod = (m) => {
+          const sideLbl = m.side === "prefix" ? "前綴" : (m.side === "suffix" ? "後綴" : "未知");
+          return `#${m.index} [${sideLbl}${m.tier ? " " + m.tier : ""}] ${m.text_zh || ""}${m.text_en ? " (" + m.text_en + ")" : ""}`;
+        };
+        const focusMods = mods.filter((m) => priceSelectedMods.has(Number(m.index))).map(fmtMod);
+        const tolPct = Math.round((Number($("item-price-tol") && $("item-price-tol").value) || 0.8) * 100);
+        const lines = [
+          `請幫我估價這件 PoE2 裝備（當前賽季：${$("cfg-league").value || "Standard"}）：`,
+          `- 裝備：${item.name ? item.name + " · " : ""}${item.base_type_zh} (${item.base_type_en || item.item_class})｜${item.rarity}${item.ilvl != null ? "｜ilvl " + item.ilvl : ""}${item.corrupted ? "｜已腐化" : ""}`,
+          `- 顯性詞綴：\n${mods.map((m) => "  " + fmtMod(m)).join("\n")}`,
+          focusMods.length ? `- 優先查價詞綴（數值容差 ${tolPct}%）：\n${focusMods.map((s) => "  " + s).join("\n")}` : "",
+          `\n請呼叫 poe2_trade_link（或傳奇／通貨查詢工具）附上官方市集連結與真實架上掛單價，告訴我：① 合理掛價區間 ② 哪些詞綴最值錢 ③ 建議直接賣還是留著做裝。`,
+        ].filter(Boolean);
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "chat"));
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "panel-chat"));
+        sendChat(lines.join("\n"));
         return;
       }
 
@@ -2668,6 +2889,21 @@
       }
     });
 
+    $("btn-item-camera").addEventListener("click", () => $("item-camera-file").click());
+    $("item-camera-file").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const dataUrl = await compressImageBlob(file);
+        setPendingToolImage(dataUrl, "已拍攝裝備照片，正在自動解析…");
+        $("btn-item-parse").click();
+      } catch (err) {
+        $("item-parsed-box").innerHTML = `<div class="hint" style="color:var(--red)">讀取相機照片失敗：${esc(err.message)}</div>`;
+      } finally {
+        e.target.value = "";
+      }
+    });
+
     $("btn-item-img").addEventListener("click", () => $("item-img-file").click());
     $("item-paste-zone").addEventListener("click", () => $("item-paste-zone").focus());
     $("item-paste-zone").addEventListener("paste", async (e) => {
@@ -2697,7 +2933,7 @@
     $("btn-item-parse").addEventListener("click", async () => {
       const rawText = $("item-raw-text").value.trim();
       if (!pendingToolImage && !rawText) {
-        $("item-parsed-box").innerHTML = `<div class="hint" style="color:var(--gold)">請先上傳／貼上裝備截圖，或在文字框貼上遊戲內 Ctrl+C 複製的裝備文字。</div>`;
+        $("item-parsed-box").innerHTML = `<div class="hint" style="color:var(--gold)">請先拍攝／上傳／貼上裝備截圖，或在文字框貼上遊戲內 Ctrl+C 複製的裝備文字。</div>`;
         return;
       }
       $("btn-item-parse").disabled = true;
@@ -2728,6 +2964,169 @@
         $("btn-item-parse").disabled = false;
         $("btn-item-parse").textContent = "🔍 解析裝備詞條";
       }
+    });
+
+    // === Mode B: PS5 Panel Photo Ranking (Ritual / Well of Souls / Rune) ===
+    function setPendingPanelImage(dataUrl, label = "已載入面板照片") {
+      pendingPanelImage = dataUrl;
+      renderImagePreview($("panel-img-preview"), pendingPanelImage, label, () => setPendingPanelImage(null));
+    }
+
+    function renderPanelResult(data) {
+      const box = $("panel-out");
+      lastPanelResult = data;
+      const p = data.panel || {};
+      const typeNames = {
+        ritual: "祭祀（恩賜之物）",
+        well: "靈魂之井（三選一）",
+        rune: "符文塑形 / 通貨清單",
+        other: "面板辨識結果",
+      };
+      const typeLbl = typeNames[p.panel_type] || "面板辨識結果";
+      let bodyHtml = "";
+
+      if (p.panel_type === "well") {
+        const opts = Array.isArray(p.options) ? p.options : [];
+        bodyHtml = opts.length
+          ? `<div class="parsed-mod-list">${opts.map((o) => {
+              const sideCls = o.side === "prefix" ? "prefix" : (o.side === "suffix" ? "suffix" : "");
+              const sideLbl = o.side === "prefix" ? "前綴" : (o.side === "suffix" ? "後綴" : "詞綴");
+              const rate = ["S", "A", "B", "C"].includes(o.rating) ? o.rating : "B";
+              return `<div class="well-opt-card">
+                <div><span class="rating-badge rate-${rate}">${rate}</span><span class="side-badge ${sideCls}">#${esc(o.index)} ${sideLbl}${o.tier_est ? " " + esc(o.tier_est) : ""}</span><strong>${esc(o.text_zh || o.text_en)}</strong></div>
+                ${o.text_en && o.text_zh ? `<div class="parsed-mod-en">${esc(o.text_en)}</div>` : ""}
+                ${o.reason_zh ? `<div style="font-size:12px;color:var(--muted)">${esc(o.reason_zh)}</div>` : ""}
+              </div>`;
+            }).join("")}</div>`
+          : `<div class="hint">未能辨識出靈魂之井的三個選項，請拉近對焦後重拍。</div>`;
+      } else {
+        const entries = Array.isArray(p.entries) ? p.entries : [];
+        bodyHtml = entries.length
+          ? `<div class="panel-rank-list">${entries.map((e, i) => {
+              const rank = i + 1;
+              const isTop = rank <= 2 && e.total_exalted != null;
+              const nameMain = e.name_zh || e.name_en || "未命名物品";
+              const nameSub = e.name_zh && e.name_en ? e.name_en : "";
+              const meta = [
+                e.stack > 1 ? `×${e.stack}` : "",
+                e.tribute_cost != null ? `貢禮 ${e.tribute_cost}` : "",
+                e.note_zh || "",
+              ].filter(Boolean).join(" · ");
+              const linkHtml = e.trade_url
+                ? ` <a href="${esc(e.trade_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--gold);font-size:12px;text-decoration:underline">🔗 市集</a>`
+                : "";
+              return `<div class="panel-rank-row${isTop ? " top-pick" : ""}">
+                <div class="rank-num">#${rank}</div>
+                <div>
+                  <div><strong>${esc(nameMain)}</strong>${nameSub ? ` <span style="font-size:12px;color:var(--muted)">(${esc(nameSub)})</span>` : ""}${linkHtml}</div>
+                  ${meta ? `<div style="font-size:12px;color:var(--muted)">${esc(meta)}</div>` : ""}
+                </div>
+                <div class="rank-price">${esc(e.price_label || "無即時價格")}</div>
+              </div>`;
+            }).join("")}</div>`
+          : `<div class="hint">未能辨識出面板物品，請正面對焦、避開電視反光後重拍。</div>`;
+      }
+
+      box.innerHTML =
+        `<div class="parsed-item-head"><strong>${esc(typeLbl)}</strong> · <span style="font-size:12px;color:var(--muted)">賽季：${esc(data.league || "")}</span>${p.summary_zh ? `<div style="font-size:13px;color:var(--text);margin-top:4px">${esc(p.summary_zh)}</div>` : ""}</div>` +
+        bodyHtml +
+        `<div class="row"><button id="btn-panel-ask-ai" class="btn" type="button">💬 送至 AI 討論這張面板</button></div>`;
+    }
+
+    async function runPanelAnalyze() {
+      if (!pendingPanelImage) {
+        $("panel-out").innerHTML = `<div class="hint" style="color:var(--gold)">請先點擊「📸 拍電視面板」、選截圖，或按 Ctrl+V 貼上面板照片。</div>`;
+        return;
+      }
+      $("btn-panel-analyze").disabled = true;
+      $("btn-panel-analyze").textContent = "辨識查價中…";
+      $("panel-out").innerHTML = `<div class="hint">正在辨識面板內容並查詢即時市集價格排行（約需 5～12 秒）…</div>`;
+      try {
+        const res = await apiFetch("/api/tools/panel-price", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            image_data: pendingPanelImage,
+            mode: panelMode,
+            league: $("cfg-league").value || null,
+            provider: $("cfg-provider").value || null,
+            model: $("cfg-model").value.trim() || null,
+            api_key: $("cfg-apikey").value.trim() || null,
+            base_url: $("cfg-baseurl").value.trim() || null,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          $("panel-out").innerHTML = `<div class="hint" style="color:var(--red)">辨識失敗：${esc(data.detail || data.error || "未知錯誤")}</div>`;
+          return;
+        }
+        renderPanelResult(data);
+      } catch (err) {
+        $("panel-out").innerHTML = `<div class="hint" style="color:var(--red)">請求失敗：${esc(err.message)}</div>`;
+      } finally {
+        $("btn-panel-analyze").disabled = false;
+        $("btn-panel-analyze").textContent = "🔍 辨識並由貴到便宜排行";
+      }
+    }
+
+    document.querySelectorAll(".panel-mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        panelMode = btn.dataset.mode || "auto";
+        document.querySelectorAll(".panel-mode-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      });
+    });
+    $("btn-panel-camera").addEventListener("click", () => $("panel-camera-file").click());
+    $("panel-camera-file").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const dataUrl = await compressImageBlob(file);
+        setPendingPanelImage(dataUrl, "已拍攝面板照片，正在自動辨識…");
+        runPanelAnalyze();
+      } catch (err) {
+        $("panel-out").innerHTML = `<div class="hint" style="color:var(--red)">讀取相機照片失敗：${esc(err.message)}</div>`;
+      } finally {
+        e.target.value = "";
+      }
+    });
+    $("btn-panel-img").addEventListener("click", () => $("panel-img-file").click());
+    $("panel-img-file").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const dataUrl = await compressImageBlob(file);
+        setPendingPanelImage(dataUrl, `已載入：${file.name}，點擊「辨識並由貴到便宜排行」開始`);
+      } catch (err) {
+        $("panel-out").innerHTML = `<div class="hint" style="color:var(--red)">讀取圖片失敗：${esc(err.message)}</div>`;
+      } finally {
+        e.target.value = "";
+      }
+    });
+    $("panel-paste-zone").addEventListener("click", () => $("panel-paste-zone").focus());
+    $("panel-paste-zone").addEventListener("paste", async (e) => {
+      const imgFile = extractClipboardImage(e);
+      if (!imgFile) return;
+      e.preventDefault();
+      try {
+        const dataUrl = await compressImageBlob(imgFile);
+        setPendingPanelImage(dataUrl, "已貼上剪貼簿面板截圖，點擊「辨識並由貴到便宜排行」開始");
+      } catch (err) {
+        $("panel-out").innerHTML = `<div class="hint" style="color:var(--red)">貼上圖片失敗：${esc(err.message)}</div>`;
+      }
+    });
+    $("btn-panel-analyze").addEventListener("click", runPanelAnalyze);
+    $("panel-out").addEventListener("click", (e) => {
+      if (!e.target.closest("#btn-panel-ask-ai") || !lastPanelResult) return;
+      const p = lastPanelResult.panel || {};
+      const lines = [`我剛剛拍了 PoE2 面板（${p.panel_type || "other"}，賽季：${lastPanelResult.league || ""}），請幫我結合目前流派分析該怎麼選：`];
+      if (p.panel_type === "well" && Array.isArray(p.options)) {
+        p.options.forEach((o) => lines.push(`- #${o.index} [${o.rating}/${o.side}] ${o.text_zh || o.text_en} (${o.reason_zh || ""})`));
+      } else if (Array.isArray(p.entries)) {
+        p.entries.forEach((en, idx) => lines.push(`- #${idx + 1} ${en.name_zh || en.name_en} (${en.price_label || "無價"}${en.tribute_cost != null ? `，貢禮 ${en.tribute_cost}` : ""})`));
+      }
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "chat"));
+      document.querySelectorAll(".tab-panel").forEach((pn) => pn.classList.toggle("active", pn.id === "panel-chat"));
+      sendChat(lines.join("\n"));
     });
 
     // === Poe Market Zh Bookmarks Cloud Library (Google Drive drive.file) ===

@@ -1599,3 +1599,119 @@ def test_health_exposes_google_client_id_and_bookmark_ui(monkeypatch) -> None:
         ):
             assert marker in home.text
         assert 'id="cfg-google-client-id"' not in home.text
+
+
+def test_ps5_item_price_and_panel_ranking_endpoints(monkeypatch) -> None:
+    import json
+
+    monkeypatch.delenv("APP_ACCESS_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    fake_img = "data:image/png;base64,aGVsbG8="
+
+    async def fake_invoke(profile, name, args):
+        if name == "poe2_trade_link":
+            return (
+                json.dumps(
+                    {
+                        "trade_url": "https://pathofexile2.com/trade/search/poe2/Standard/abc123",
+                        "sample_listings": [
+                            {"price": 25, "currency": "exalted", "seller": "ExileA", "summary": "Unique ring"},
+                            {"price": 40, "currency": "exalted", "seller": "ExileB", "summary": "Unique ring"},
+                        ],
+                    }
+                ),
+                False,
+                12,
+            )
+        if name == "poe2_currency_price":
+            item_name = str(args.get("item") or "").lower()
+            if "divine" in item_name:
+                return json.dumps({"exalted": 150, "divine": 1}), False, 10
+            return json.dumps({"exalted": 2}), False, 10
+        return json.dumps({}), False, 5
+
+    vision_mode = {"cur": "ritual"}
+
+    def fake_create(**kwargs):
+        if vision_mode["cur"] == "well":
+            return SimpleNamespace(
+                id="int_well_1",
+                output_text=json.dumps(
+                    {
+                        "panel_type": "well",
+                        "summary_zh": "推薦選 #1 移速詞綴。",
+                        "entries": [],
+                        "options": [
+                            {"index": 1, "side": "prefix", "tier_est": "T1", "text_zh": "35% 移速", "text_en": "35% increased Movement Speed", "rating": "S", "reason_zh": "頂級通用詞"},
+                            {"index": 2, "side": "suffix", "tier_est": "T3", "text_zh": "+30% 火抗", "text_en": "+30% Fire Resistance", "rating": "B", "reason_zh": "補抗可用"},
+                            {"index": 3, "side": "suffix", "tier_est": "T5", "text_zh": "+12 力量", "text_en": "+12 Strength", "rating": "C", "reason_zh": "數值偏低"},
+                        ],
+                    }
+                ),
+                steps=[],
+            )
+        return SimpleNamespace(
+            id="int_ritual_1",
+            output_text=json.dumps(
+                {
+                    "panel_type": "ritual",
+                    "summary_zh": "建議優先延遲神聖石。",
+                    "entries": [
+                        {"name_zh": "富豪石", "name_en": "Regal Orb", "kind": "currency", "stack": 1, "tribute_cost": 400},
+                        {"name_zh": "神聖石", "name_en": "Divine Orb", "kind": "currency", "stack": 1, "tribute_cost": 3200},
+                    ],
+                    "options": [],
+                }
+            ),
+            steps=[],
+        )
+
+    fake_client = SimpleNamespace(interactions=SimpleNamespace(create=fake_create))
+    with patch("agent_bridge.invoke_mcp_tool", side_effect=fake_invoke):
+        with patch("google.genai.Client", return_value=fake_client):
+            with TestClient(app) as client:
+                home = client.get("/")
+                for marker in (
+                    'id="btn-item-camera"',
+                    'capture="environment"',
+                    'id="btn-panel-camera"',
+                    'id="panel-out"',
+                ):
+                    assert marker in home.text
+
+                r_price = client.post(
+                    "/api/tools/item-price",
+                    json={
+                        "item": {"name": "Astramentis", "base_type_en": "Stellar Amulet", "rarity": "Unique", "item_class": "Amulet"},
+                        "league": "Standard",
+                    },
+                )
+                assert r_price.status_code == 200
+                p_body = r_price.json()
+                assert p_body["ok"] is True
+                assert "abc123" in p_body["trade_url"]
+                assert len(p_body["sample_listings"]) == 2
+
+                vision_mode["cur"] = "ritual"
+                r_ritual = client.post(
+                    "/api/tools/panel-price",
+                    json={"image_data": fake_img, "mode": "ritual", "league": "Standard", "provider": "gemini"},
+                )
+                assert r_ritual.status_code == 200
+                rit_body = r_ritual.json()
+                assert rit_body["ok"] is True
+                assert rit_body["panel"]["entries"][0]["name_en"] == "Divine Orb"
+                assert rit_body["panel"]["entries"][1]["name_en"] == "Regal Orb"
+
+                vision_mode["cur"] = "well"
+                r_well = client.post(
+                    "/api/tools/panel-price",
+                    json={"image_data": fake_img, "mode": "well", "league": "Standard", "provider": "gemini"},
+                )
+                assert r_well.status_code == 200
+                well_body = r_well.json()
+                assert well_body["ok"] is True
+                assert len(well_body["panel"]["options"]) == 3
+                assert well_body["panel"]["options"][0]["rating"] == "S"

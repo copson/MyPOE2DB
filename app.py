@@ -103,6 +103,23 @@ class ItemParseRequest(BaseModel):
     base_url: str | None = None
 
 
+class ItemPriceRequest(BaseModel):
+    item: dict[str, Any]
+    selected_mods: list[dict[str, Any]] = Field(default_factory=list)
+    tolerance: float = Field(default=0.8, ge=0.5, le=1.0)
+    league: str | None = None
+
+
+class PanelPriceRequest(BaseModel):
+    image_data: str = Field(..., min_length=16, max_length=12_000_000)
+    mode: str = Field(default="auto", max_length=24)
+    league: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+    base_url: str | None = None
+
+
 class ResetRequest(BaseModel):
     session_id: str = Field(..., min_length=1)
 
@@ -250,6 +267,45 @@ async def tools_item_parse(req: ItemParseRequest) -> dict[str, Any]:
         raise HTTPException(
             status_code=502,
             detail=f"解析裝備失敗：{type(exc).__name__}: {str(exc)[:400]}",
+        ) from exc
+
+
+@app.post("/api/tools/item-price")
+async def tools_item_price(req: ItemPriceRequest) -> dict[str, Any]:
+    try:
+        return await agent_bridge.direct_item_price_check(
+            item=req.item,
+            selected_mods=req.selected_mods,
+            tolerance=req.tolerance,
+            league=req.league,
+        )
+    except (agent_bridge.MissingApiKeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"查詢市集價格失敗：{type(exc).__name__}: {str(exc)[:400]}",
+        ) from exc
+
+
+@app.post("/api/tools/panel-price")
+async def tools_panel_price(req: PanelPriceRequest) -> dict[str, Any]:
+    try:
+        return await agent_bridge.analyze_panel_vision(
+            image_data=req.image_data,
+            mode=req.mode,
+            league=req.league,
+            provider=req.provider,
+            model=req.model,
+            api_key=req.api_key,
+            base_url=req.base_url,
+        )
+    except (agent_bridge.MissingApiKeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"解析面板失敗：{type(exc).__name__}: {str(exc)[:400]}",
         ) from exc
 
 
