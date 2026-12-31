@@ -2807,6 +2807,10 @@
               selected_mods: selectedMods,
               tolerance: tol,
               league: $("cfg-league").value || null,
+              provider: $("cfg-provider").value || null,
+              model: $("cfg-model").value.trim() || null,
+              api_key: $("cfg-apikey").value.trim() || null,
+              base_url: $("cfg-baseurl").value.trim() || null,
             }),
           });
           const data = await res.json();
@@ -2835,6 +2839,16 @@
               (val.craft_verdict ? `<div class="craft-kpi"><div class="craft-kpi-lbl">做裝建議</div><div class="craft-kpi-val" style="font-size:13px">${esc(val.craft_verdict)}</div></div>` : "") +
               `</div>`;
           }
+          const aiEst = data.ai_estimate;
+          let aiHtml = "";
+          if (aiEst && typeof aiEst === "object") {
+            const divSub = aiEst.divine_exalted ? `1D ≈ ${esc(aiEst.divine_exalted)} E` : "";
+            aiHtml = `<div class="craft-kpis">` +
+              `<div class="craft-kpi"><div class="craft-kpi-lbl">AI 參考估價</div><div class="craft-kpi-val" style="color:var(--gold)">${esc(aiEst.price_range_zh || "待估")}</div>${divSub ? `<div class="craft-kpi-sub">${divSub}</div>` : ""}</div>` +
+              `<div class="craft-kpi"><div class="craft-kpi-lbl">裝備分級</div><div class="craft-kpi-val" style="font-size:14px">${esc(aiEst.tier_verdict || "—")}</div></div>` +
+              `<div class="craft-kpi"><div class="craft-kpi-lbl">處理建議</div><div class="craft-kpi-val" style="font-size:13px">${esc(aiEst.sell_or_craft || "—")}</div></div>` +
+              `</div>`;
+          }
           const samples = Array.isArray(data.sample_listings) ? data.sample_listings : [];
           const sampleHtml = samples.length
             ? `<div class="price-sample-list">${samples
@@ -2848,7 +2862,7 @@
           const linkHtml = data.trade_url
             ? `<div><a href="${esc(data.trade_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--gold);font-weight:700;text-decoration:underline">🔗 開啟官方市集搜尋結果（${esc(data.league || "")}）</a></div>`
             : "";
-          outEl.innerHTML = `${valHtml}<div>${esc(data.summary_zh || "")}</div>${sampleHtml}${linkHtml}`;
+          outEl.innerHTML = `${valHtml}${aiHtml}<div>${esc(data.summary_zh || "")}</div>${sampleHtml}${linkHtml}`;
         } catch (err) {
           outEl.innerHTML = `<div style="color:var(--red)">請求失敗：${esc(err.message)}</div>`;
         } finally {

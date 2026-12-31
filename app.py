@@ -106,8 +106,12 @@ class ItemParseRequest(BaseModel):
 class ItemPriceRequest(BaseModel):
     item: dict[str, Any]
     selected_mods: list[dict[str, Any]] = Field(default_factory=list)
-    tolerance: float = Field(default=0.8, ge=0.5, le=1.0)
+    tolerance: float = Field(default=0.85, ge=0.5, le=1.0)
     league: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+    base_url: str | None = None
 
 
 class PanelPriceRequest(BaseModel):
@@ -278,6 +282,10 @@ async def tools_item_price(req: ItemPriceRequest) -> dict[str, Any]:
             selected_mods=req.selected_mods,
             tolerance=req.tolerance,
             league=req.league,
+            provider=req.provider,
+            model=req.model,
+            api_key=req.api_key,
+            base_url=req.base_url,
         )
     except (agent_bridge.MissingApiKeyError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

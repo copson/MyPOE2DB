@@ -1780,3 +1780,61 @@ def test_item_price_check_uses_advisor_stat_filters_and_valuation(monkeypatch) -
             assert body["valuation"]["p25_exalted"] == 95.0
             assert body["valuation"]["matched_filters"] == ["35% increased Movement Speed"]
             assert "xyz789" in body["trade_url"]
+
+
+def test_item_price_check_falls_back_to_ai_estimate_when_trade_blocked(monkeypatch) -> None:
+    import json
+
+    monkeypatch.delenv("APP_ACCESS_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    async def fake_invoke(profile, name, args):
+        if name == "poe2_currency_price":
+            return json.dumps({"exalted": 150, "divine": 1}), False, 10
+        return json.dumps({}), False, 5
+
+    def fake_create(**kwargs):
+        return SimpleNamespace(
+            id="int_ai_est_1",
+            output_text=json.dumps(
+                {
+                    "price_range_zh": "約 2～5 E",
+                    "tier_verdict": "過渡裝",
+                    "sell_or_craft": "建議先揭露／再加工",
+                    "reason_zh": "閃抗 39% 不錯，但還有一條未揭露褻瀆詞綴，建議先去靈魂之井揭露。",
+                }
+            ),
+            steps=[],
+        )
+
+    blocked = {
+        "error": "403 BrowserVerificationRequired",
+        "trade_url": "https://pathofexile2.com/trade/search/poe2/Standard/blocked",
+    }
+    fake_client = SimpleNamespace(interactions=SimpleNamespace(create=fake_create))
+    with patch("agent_bridge._run_advisor_price_check", return_value=blocked):
+        with patch("agent_bridge.invoke_mcp_tool", side_effect=fake_invoke):
+            with patch("google.genai.Client", return_value=fake_client):
+                with TestClient(app) as client:
+                    res = client.post(
+                        "/api/tools/item-price",
+                        json={
+                            "item": {
+                                "name": "Mind Buckle",
+                                "base_type_zh": "寬大腰帶",
+                                "base_type_en": "Wide Belt",
+                                "item_class": "Belt",
+                                "rarity": "Rare",
+                                "mods": [{"index": 1, "side": "suffix", "text_zh": "+39% 閃電抗性", "text_en": "+39% to Lightning Resistance"}],
+                            },
+                            "league": "Standard",
+                            "provider": "gemini",
+                        },
+                    )
+                    assert res.status_code == 200
+                    body = res.json()
+                    assert body["ok"] is True
+                    assert body["ai_estimate"]["price_range_zh"] == "約 2～5 E"
+                    assert body["ai_estimate"]["divine_exalted"] == 150.0
+                    assert body["trade_url"] == "https://pathofexile2.com/trade/search/poe2/Standard/blocked"

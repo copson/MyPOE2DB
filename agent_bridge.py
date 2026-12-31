@@ -3647,12 +3647,99 @@ async def _run_advisor_price_check(
     }
 
 
+_AI_PRICE_ESTIMATE_SYSTEM_PROMPT = """你是《流放之路 2》（Path of Exile 2）1.0 資深估價師。
+由於官方交易站目前阻擋雲端機房或無符合掛單，請依據物品底材、物等、詞綴與當前賽季 Divine/Exalted 匯率，給出務實保守的台灣繁體中文參考估價，**只輸出合法的純 JSON 物件**：
+{
+  "price_range_zh": "約 1～5 E",
+  "tier_verdict": "過渡裝 | 小有價值 | 中高價 | 頂級畢業",
+  "sell_or_craft": "建議賣出 | 建議自用或分解 | 建議先揭露／再加工",
+  "reason_zh": "1-2 句簡短重點點評：指出最值錢與偏弱的詞綴；若看到未揭露的褻瀆詞綴（desecrated），務必提醒先去靈魂之井揭露再決定價格。"
+}"""
+
+
+async def _fetch_divine_exalted_rate(league: str) -> float | None:
+    try:
+        raw_d, is_err_d, _ = await invoke_mcp_tool(
+            "full", "poe2_currency_price", {"item": "Divine Orb", "league": league}
+        )
+        if not is_err_d:
+            ex_val, _ = _extract_currency_rate_exalted(_safe_json_loads(raw_d))
+            if ex_val is not None and ex_val > 0:
+                return round(float(ex_val), 1)
+    except Exception:
+        pass
+    return None
+
+
+async def _estimate_item_price_ai(
+    *,
+    item: dict[str, Any],
+    selected_mods: list[dict[str, Any]] | None,
+    league: str,
+    divine_exalted: float | None,
+    provider: str | None = None,
+    model: str | None = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any] | None:
+    try:
+        mods_src = item.get("mods") or []
+        mods_lines = [
+            f"- #{m.get('index', i)} [{m.get('side', 'unknown')} {m.get('tier', '')}] {m.get('text_zh') or ''} ({m.get('text_en') or ''})"
+            for i, m in enumerate(mods_src, 1)
+            if isinstance(m, dict)
+        ]
+        sel_lines = [
+            f"- {m.get('text_zh') or m.get('text_en') or ''}"
+            for m in (selected_mods or [])
+            if isinstance(m, dict)
+        ]
+        rate_note = f"1 Divine Orb ≈ {divine_exalted:g} Exalted Orb" if divine_exalted else "未取得即時 D/E 匯率"
+        user_prompt = (
+            f"賽季：{league}\n"
+            f"匯率參考：{rate_note}\n"
+            f"裝備：{item.get('name') or ''} · {item.get('base_type_zh') or ''} ({item.get('base_type_en') or item.get('item_class') or ''})\n"
+            f"稀有度：{item.get('rarity') or 'Rare'}｜ilvl：{item.get('ilvl')}｜插槽：{item.get('sockets')}｜已腐化：{bool(item.get('corrupted'))}\n"
+            f"固定詞綴：{', '.join(str(x) for x in (item.get('implicits') or [])) or '無'}\n"
+            f"顯性詞綴：\n" + ("\n".join(mods_lines) or "無") + "\n"
+            + (f"使用者特別關注詞綴：\n" + "\n".join(sel_lines) + "\n" if sel_lines else "")
+            + "\n請回傳純 JSON 估價結果。"
+        )
+        parsed, used_provider, used_model = await _call_vision_json(
+            system_prompt=_AI_PRICE_ESTIMATE_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            image_pair=None,
+            provider=provider,
+            model=model,
+            api_key=api_key,
+            base_url=base_url,
+        )
+        price_range = str(parsed.get("price_range_zh") or "").strip()
+        if not price_range:
+            return None
+        return {
+            "price_range_zh": price_range,
+            "tier_verdict": str(parsed.get("tier_verdict") or "過渡裝").strip(),
+            "sell_or_craft": str(parsed.get("sell_or_craft") or "建議自用或分解").strip(),
+            "reason_zh": str(parsed.get("reason_zh") or "").strip(),
+            "divine_exalted": divine_exalted,
+            "provider": used_provider,
+            "model": used_model,
+        }
+    except Exception:
+        return None
+
+
 async def direct_item_price_check(
     *,
     item: dict[str, Any],
     selected_mods: list[dict[str, Any]] | None = None,
     tolerance: float = 0.85,
     league: str | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
 ) -> dict[str, Any]:
     """Quick Mode-A price lookup using TradeAdvisor.price_check_item, with tool fallbacks."""
     active_league = await _resolve_active_league(league)
@@ -3721,16 +3808,35 @@ async def direct_item_price_check(
             }
     elif isinstance(advisor_res, dict) and advisor_res.get("error"):
         err_msg = str(advisor_res["error"])
+        div_rate = await _fetch_divine_exalted_rate(active_league)
+        ai_est = await _estimate_item_price_ai(
+            item=item,
+            selected_mods=selected_mods,
+            league=active_league,
+            divine_exalted=div_rate,
+            provider=provider,
+            model=model,
+            api_key=api_key,
+            base_url=base_url,
+        )
+        summary = f"官方市集目前擋下雲端查詢（{err_msg[:120]}），"
+        if ai_est:
+            summary += f"已改用 AI＋poe.ninja 匯率提供參考估價：{ai_est['price_range_zh']}。"
+            if ai_est.get("reason_zh"):
+                summary += f" {ai_est['reason_zh']}"
+        else:
+            summary += "請點擊下方連結用手機直接開啟官方市集核對。"
         return {
             "ok": True,
             "league": active_league,
             "query_name": query_name,
-            "engine": "price_check_item",
+            "engine": "ai_fallback" if ai_est else "price_check_item",
             "trade_url": str(advisor_res.get("trade_url") or ""),
             "sample_listings": [],
             "valuation": None,
+            "ai_estimate": ai_est,
             "currency_data": None,
-            "summary_zh": f"官方市集目前限流或需要安全驗證：{err_msg[:200]}",
+            "summary_zh": summary,
             "raw_error": err_msg,
         }
 
@@ -3809,7 +3915,25 @@ async def direct_item_price_check(
         elif trade_url:
             summary_parts.append("已產生官方市集連結，目前未抓到架上樣本（可能被官網限流或條件過嚴）。")
 
-    if selected_mods:
+    ai_est: dict[str, Any] | None = None
+    if not sample_listings and not currency_data:
+        div_rate = await _fetch_divine_exalted_rate(active_league)
+        ai_est = await _estimate_item_price_ai(
+            item=item,
+            selected_mods=selected_mods,
+            league=active_league,
+            divine_exalted=div_rate,
+            provider=provider,
+            model=model,
+            api_key=api_key,
+            base_url=base_url,
+        )
+        if ai_est:
+            summary_parts.append(
+                f"（因雲端未取得即時掛單，已改附 AI＋poe.ninja 參考估價：{ai_est['price_range_zh']}。{ai_est.get('reason_zh') or ''}）"
+            )
+
+    if selected_mods and not ai_est:
         summary_parts.append(
             f"已勾選 {len(selected_mods)} 條詞綴（容差 {int(round(tolerance * 100))}%）；若需依詞綴數值精準篩價，可點「🤖 AI 深度估價」。"
         )
@@ -3824,8 +3948,11 @@ async def direct_item_price_check(
         "ok": True,
         "league": active_league,
         "query_name": query_name,
+        "engine": "ai_fallback" if ai_est else "mcp_fallback",
         "trade_url": trade_url,
         "sample_listings": sample_listings,
+        "valuation": None,
+        "ai_estimate": ai_est,
         "currency_data": currency_data,
         "summary_zh": " ".join(summary_parts),
         "raw_error": raw_error,
