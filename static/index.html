@@ -2733,9 +2733,10 @@
       box.innerHTML =
         `<div class="parsed-item-head"><strong>${esc(item.name ? item.name + " · " : "")}${esc(baseLabel)}</strong><div style="font-size:12px;color:var(--muted)">${esc(metaBits)}</div>${impsHtml}</div>` +
         `<div class="row" style="align-items:center">
-          <select id="item-price-tol" style="max-width:165px" title="稀有裝備詞綴數值篩選容差">
-            <option value="0.8" selected>容差 80%（推薦）</option>
+          <select id="item-price-tol" style="max-width:190px" title="稀有裝備詞綴數值篩選容差">
+            <option value="0.85" selected>容差 85%（同小c・推薦）</option>
             <option value="0.9">容差 90%（較嚴）</option>
+            <option value="0.8">容差 80%（一般）</option>
             <option value="0.7">容差 70%（較寬）</option>
           </select>
           <button id="btn-item-price-check" class="btn primary" type="button">💰 立即查市集行情</button>
@@ -2789,7 +2790,7 @@
       if (e.target.closest("#btn-item-price-check") && lastParsedItem) {
         const priceBtn = $("btn-item-price-check");
         const outEl = $("item-price-out");
-        const tol = Number($("item-price-tol") && $("item-price-tol").value) || 0.8;
+        const tol = Number($("item-price-tol") && $("item-price-tol").value) || 0.85;
         const selectedMods = (Array.isArray(lastParsedItem.mods) ? lastParsedItem.mods : []).filter((m) =>
           priceSelectedMods.has(Number(m.index))
         );
@@ -2813,6 +2814,27 @@
             outEl.innerHTML = `<div style="color:var(--red)">查價失敗：${esc(data.detail || data.error || "未知錯誤")}</div>`;
             return;
           }
+          const val = data.valuation;
+          let valHtml = "";
+          if (val && typeof val === "object") {
+            const fmtN = (n) => {
+              const v = Number(n);
+              if (!isFinite(v) || v <= 0) return "";
+              return v >= 100 ? Math.round(v).toLocaleString("en-US") : String(Number(v.toFixed(v >= 20 ? 1 : 2)));
+            };
+            const recEx = fmtN(val.recommended_exalted);
+            const recDiv = val.estimated_divine >= 0.1 ? ` ≈ ${fmtN(val.estimated_divine)} D` : "";
+            const p25 = fmtN(val.p25_exalted);
+            const med = fmtN(val.median_exalted);
+            const matchCnt = Array.isArray(val.matched_filters) ? val.matched_filters.length : 0;
+            const relaxTxt = val.relaxation_steps > 0 ? `放寬 ${val.relaxation_steps} 次` : "精準命中";
+            valHtml = `<div class="craft-kpis">` +
+              (recEx ? `<div class="craft-kpi"><div class="craft-kpi-lbl">建議估價</div><div class="craft-kpi-val" style="color:var(--gold)">${esc(recEx)} E</div>${recDiv ? `<div class="craft-kpi-sub">${esc(recDiv)}</div>` : ""}</div>` : "") +
+              (p25 && med ? `<div class="craft-kpi"><div class="craft-kpi-lbl">P25～中位數</div><div class="craft-kpi-val">${esc(p25)}～${esc(med)} E</div></div>` : "") +
+              `<div class="craft-kpi"><div class="craft-kpi-lbl">篩選命中（${esc(relaxTxt)}）</div><div class="craft-kpi-val">${matchCnt} 條</div><div class="craft-kpi-sub">共 ${esc(val.total_matches || 0)} 筆直購</div></div>` +
+              (val.craft_verdict ? `<div class="craft-kpi"><div class="craft-kpi-lbl">做裝建議</div><div class="craft-kpi-val" style="font-size:13px">${esc(val.craft_verdict)}</div></div>` : "") +
+              `</div>`;
+          }
           const samples = Array.isArray(data.sample_listings) ? data.sample_listings : [];
           const sampleHtml = samples.length
             ? `<div class="price-sample-list">${samples
@@ -2826,7 +2848,7 @@
           const linkHtml = data.trade_url
             ? `<div><a href="${esc(data.trade_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--gold);font-weight:700;text-decoration:underline">🔗 開啟官方市集搜尋結果（${esc(data.league || "")}）</a></div>`
             : "";
-          outEl.innerHTML = `<div>${esc(data.summary_zh || "")}</div>${sampleHtml}${linkHtml}`;
+          outEl.innerHTML = `${valHtml}<div>${esc(data.summary_zh || "")}</div>${sampleHtml}${linkHtml}`;
         } catch (err) {
           outEl.innerHTML = `<div style="color:var(--red)">請求失敗：${esc(err.message)}</div>`;
         } finally {

@@ -1715,3 +1715,68 @@ def test_ps5_item_price_and_panel_ranking_endpoints(monkeypatch) -> None:
                 assert well_body["ok"] is True
                 assert len(well_body["panel"]["options"]) == 3
                 assert well_body["panel"]["options"][0]["rating"] == "S"
+
+
+def test_item_price_check_uses_advisor_stat_filters_and_valuation(monkeypatch) -> None:
+    monkeypatch.delenv("APP_ACCESS_KEY", raising=False)
+
+    clip = agent_bridge._build_poe2_clipboard_text(
+        {
+            "name": "Gale Tread",
+            "base_type_en": "Ornate Greaves",
+            "item_class": "Boots",
+            "rarity": "Rare",
+            "ilvl": 82,
+            "corrupted": False,
+            "mods": [
+                {"index": 1, "text_en": "35% increased Movement Speed"},
+                {"index": 2, "text_en": "+12 to Strength"},
+            ],
+        },
+        selected_mods=[{"index": 1, "text_en": "35% increased Movement Speed"}],
+    )
+    assert "Ornate Greaves" in clip
+    assert "35% increased Movement Speed" in clip
+    assert "+12 to Strength" not in clip
+
+    fake_advisor_res = {
+        "recommended_exalted": 120.0,
+        "estimated_divine": 0.8,
+        "p25_exalted": 95.0,
+        "median_exalted": 120.0,
+        "total_matches": 14,
+        "matched_filters": ["35% increased Movement Speed"],
+        "dropped_filters": [],
+        "relaxation_steps": 0,
+        "craft_verdict": "賣出",
+        "price_basis": "trade2:securable",
+        "trade_url": "https://pathofexile2.com/trade/search/poe2/Standard/xyz789",
+        "listings": [
+            {"price": 90, "currency": "exalted", "price_exalted": 90.0, "seller": "Seller1", "name": "Boots1", "summary": "35% MS"}
+        ],
+    }
+    with patch("agent_bridge._run_advisor_price_check", return_value=fake_advisor_res):
+        with TestClient(app) as client:
+            res = client.post(
+                "/api/tools/item-price",
+                json={
+                    "item": {
+                        "name": "Gale Tread",
+                        "base_type_en": "Ornate Greaves",
+                        "item_class": "Boots",
+                        "rarity": "Rare",
+                        "ilvl": 82,
+                    },
+                    "selected_mods": [{"index": 1, "text_en": "35% increased Movement Speed"}],
+                    "tolerance": 0.85,
+                    "league": "Standard",
+                },
+            )
+            assert res.status_code == 200
+            body = res.json()
+            assert body["ok"] is True
+            assert body["engine"] == "price_check_item"
+            assert body["valuation"]["recommended_exalted"] == 120.0
+            assert body["valuation"]["p25_exalted"] == 95.0
+            assert body["valuation"]["matched_filters"] == ["35% increased Movement Speed"]
+            assert "xyz789" in body["trade_url"]

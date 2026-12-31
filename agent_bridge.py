@@ -3489,14 +3489,172 @@ async def _fetch_trade_sample(args: dict[str, Any]) -> tuple[dict[str, Any] | No
     return None, str(raw)[:260]
 
 
+def _build_poe2_clipboard_text(
+    item: dict[str, Any],
+    selected_mods: list[dict[str, Any]] | None = None,
+) -> str:
+    """Build PoE2 Ctrl+C clipboard text suitable for TradeAdvisor.price_check_item."""
+    pob_text = str(item.get("pob_item_text") or "").strip()
+    if not selected_mods and "Rarity:" in pob_text:
+        return pob_text
+
+    item_class = str(item.get("item_class") or "").strip()
+    rarity = str(item.get("rarity") or "Rare").strip() or "Rare"
+    name = str(item.get("name") or "").strip()
+    base = str(item.get("base_type_en") or item.get("base_type_zh") or "").strip()
+    if not base and not name:
+        return pob_text if "Rarity:" in pob_text else ""
+
+    header_lines: list[str] = []
+    if item_class:
+        header_lines.append(f"Item Class: {item_class}")
+    header_lines.append(f"Rarity: {rarity.upper()}")
+    if name and rarity.lower() in ("rare", "unique"):
+        header_lines.append(name)
+    if base:
+        header_lines.append(base)
+    elif name:
+        header_lines.append(name)
+
+    sections: list[str] = ["\n".join(header_lines)]
+
+    ilvl = item.get("ilvl")
+    if isinstance(ilvl, (int, float)) and not isinstance(ilvl, bool) and ilvl > 0:
+        sections.append(f"Item Level: {int(ilvl)}")
+
+    implicits = [str(x).strip() for x in (item.get("implicits") or []) if str(x).strip()]
+    if implicits:
+        sections.append("\n".join(f"{line} (implicit)" for line in implicits))
+
+    mods_src = selected_mods if selected_mods else (item.get("mods") or [])
+    mod_lines: list[str] = []
+    for m in mods_src:
+        if not isinstance(m, dict):
+            continue
+        txt = str(m.get("text_en") or m.get("text_zh") or "").strip()
+        if txt:
+            mod_lines.append(txt)
+    if mod_lines:
+        sections.append("\n".join(mod_lines))
+
+    if item.get("corrupted"):
+        sections.append("Corrupted")
+
+    return "\n--------\n".join(sections)
+
+
+def _fmt_price_num(val: float | None) -> str:
+    if val is None or val <= 0:
+        return ""
+    if val >= 100:
+        return f"{val:,.0f}"
+    if val >= 20:
+        return f"{val:.1f}".rstrip("0").rstrip(".")
+    return f"{val:.2f}".rstrip("0").rstrip(".")
+
+
+async def _run_advisor_price_check(
+    raw_text: str,
+    league: str,
+    roll_tolerance: float,
+) -> dict[str, Any] | None:
+    """Invoke poe2brain's TradeAdvisor.price_check_item (same engine as xiaoc-desktop)."""
+    if not raw_text.strip():
+        return None
+    try:
+        from poe2brain.mcp import common
+    except Exception:
+        return None
+
+    try:
+        res = await asyncio.to_thread(
+            common.get_trade_advisor().price_check_item,
+            raw_text,
+            league=league,
+            roll_tolerance=roll_tolerance,
+            securable_only=True,
+        )
+    except Exception as exc:
+        err_url = str(getattr(exc, "trade_url", "") or "").strip()
+        exc_name = type(exc).__name__
+        if err_url or "RateLimit" in exc_name or "Verification" in exc_name:
+            return {"error": str(exc)[:260], "trade_url": err_url}
+        return None
+
+    dist = getattr(res, "distribution", None)
+    rec_ex = (
+        getattr(res, "recommended_market_value_exalted", None)
+        or (getattr(dist, "securable_median_exalted", None) if dist else None)
+        or getattr(res, "estimated_exalted", None)
+    )
+    p25_ex = getattr(dist, "p25_exalted", None) if dist else None
+    med_ex = (
+        (getattr(dist, "securable_median_exalted", None) or getattr(dist, "median_exalted", None))
+        if dist
+        else None
+    )
+    est_div = getattr(res, "estimated_divine", None)
+
+    raw_listings = list(getattr(res, "listings", None) or [])
+    raw_listings.sort(key=lambda x: getattr(x, "price_exalted", 0) or 0)
+    listings: list[dict[str, Any]] = []
+    for entry in raw_listings[:6]:
+        p_ex = getattr(entry, "price_exalted", None)
+        p_amt = getattr(entry, "price_amount", None)
+        p_cur = str(getattr(entry, "price_currency", "") or "").strip()
+        if p_amt is None and p_ex is not None:
+            p_amt = round(float(p_ex), 2)
+            p_cur = p_cur or "exalted"
+        seller = str(getattr(entry, "account", None) or getattr(entry, "seller", None) or "").strip()
+        item_name = str(getattr(entry, "name", None) or getattr(entry, "base_type", None) or "").strip()
+        summary = str(getattr(entry, "summary", None) or getattr(entry, "note", None) or "").strip()
+        if not summary:
+            mods_val = getattr(entry, "mods", None)
+            if isinstance(mods_val, list) and mods_val:
+                summary = " / ".join(str(m) for m in mods_val[:3])
+        listings.append(
+            {
+                "price": p_amt,
+                "currency": p_cur or "exalted",
+                "price_exalted": float(p_ex) if p_ex is not None else None,
+                "seller": seller,
+                "name": item_name,
+                "summary": (summary or item_name or seller)[:160],
+            }
+        )
+
+    matched = [str(x) for x in (getattr(res, "matched_filters", None) or []) if x]
+    dropped = [str(x) for x in (getattr(res, "dropped_filters", None) or []) if x]
+    relax_steps = int(getattr(res, "relaxation_steps", 0) or 0)
+    total_matches = int(getattr(res, "total_matches", 0) or 0)
+    craft_verdict = str(getattr(res, "craft_verdict", "") or "").strip()
+    price_basis = str(getattr(res, "price_basis", "") or "").strip()
+    trade_url = str(getattr(res, "trade_url", "") or "").strip()
+
+    return {
+        "recommended_exalted": float(rec_ex) if rec_ex is not None else None,
+        "estimated_divine": float(est_div) if est_div is not None else None,
+        "p25_exalted": float(p25_ex) if p25_ex is not None else None,
+        "median_exalted": float(med_ex) if med_ex is not None else None,
+        "total_matches": total_matches,
+        "matched_filters": matched,
+        "dropped_filters": dropped,
+        "relaxation_steps": relax_steps,
+        "craft_verdict": craft_verdict,
+        "price_basis": price_basis,
+        "trade_url": trade_url,
+        "listings": listings,
+    }
+
+
 async def direct_item_price_check(
     *,
     item: dict[str, Any],
     selected_mods: list[dict[str, Any]] | None = None,
-    tolerance: float = 0.8,
+    tolerance: float = 0.85,
     league: str | None = None,
 ) -> dict[str, Any]:
-    """Quick Mode-A price lookup for a parsed PoE2 item via live poe2brain tools."""
+    """Quick Mode-A price lookup using TradeAdvisor.price_check_item, with tool fallbacks."""
     active_league = await _resolve_active_league(league)
     name = str(item.get("name") or "").strip()
     base_en = str(item.get("base_type_en") or "").strip()
@@ -3505,8 +3663,78 @@ async def direct_item_price_check(
     rarity = str(item.get("rarity") or "Rare").strip()
     rarity_l = rarity.lower()
     ilvl = item.get("ilvl")
-
     query_name = name if rarity_l == "unique" and name else (base_en or base_zh or name)
+
+    # 1) Primary engine: poe2brain TradeAdvisor.price_check_item (stat filters + P25/median)
+    clip_text = _build_poe2_clipboard_text(item, selected_mods)
+    advisor_res = await _run_advisor_price_check(clip_text, active_league, tolerance)
+    if isinstance(advisor_res, dict) and not advisor_res.get("error"):
+        rec_ex = advisor_res.get("recommended_exalted")
+        est_div = advisor_res.get("estimated_divine")
+        p25_ex = advisor_res.get("p25_exalted")
+        med_ex = advisor_res.get("median_exalted")
+        matched = advisor_res.get("matched_filters") or []
+        relax_steps = advisor_res.get("relaxation_steps") or 0
+        total_matches = advisor_res.get("total_matches") or 0
+        trade_url = str(advisor_res.get("trade_url") or "")
+        listings = advisor_res.get("listings") or []
+
+        if rec_ex is not None or listings or trade_url:
+            parts: list[str] = []
+            if rec_ex is not None and rec_ex > 0:
+                est_txt = f"約 {_fmt_price_num(rec_ex)} E"
+                if est_div is not None and est_div >= 0.1:
+                    est_txt += f"（≈ {_fmt_price_num(est_div)} D）"
+                parts.append(f"{query_name or '該裝備'} 建議估價：{est_txt}（{active_league}）。")
+            if p25_ex is not None and med_ex is not None and p25_ex > 0 and med_ex > 0:
+                parts.append(f"P25～中位數區間：{_fmt_price_num(p25_ex)}～{_fmt_price_num(med_ex)} E。")
+            if total_matches or matched:
+                relax_note = "完全符合條件" if relax_steps == 0 else f"已自動放寬 {relax_steps} 次條件"
+                parts.append(f"命中 {len(matched)} 條詞綴篩選（{relax_note}，共 {total_matches} 筆直購）。")
+            if advisor_res.get("craft_verdict"):
+                parts.append(f"判斷：{advisor_res['craft_verdict']}。")
+            if not parts:
+                parts.append("已完成詞綴篩選查價，請開啟市集連結檢視。")
+
+            return {
+                "ok": True,
+                "league": active_league,
+                "query_name": query_name,
+                "engine": "price_check_item",
+                "trade_url": trade_url,
+                "sample_listings": listings,
+                "valuation": {
+                    "recommended_exalted": rec_ex,
+                    "estimated_divine": est_div,
+                    "p25_exalted": p25_ex,
+                    "median_exalted": med_ex,
+                    "total_matches": total_matches,
+                    "matched_filters": matched,
+                    "dropped_filters": advisor_res.get("dropped_filters") or [],
+                    "relaxation_steps": relax_steps,
+                    "craft_verdict": advisor_res.get("craft_verdict") or "",
+                    "price_basis": advisor_res.get("price_basis") or "",
+                },
+                "currency_data": None,
+                "summary_zh": " ".join(parts),
+                "raw_error": "",
+            }
+    elif isinstance(advisor_res, dict) and advisor_res.get("error"):
+        err_msg = str(advisor_res["error"])
+        return {
+            "ok": True,
+            "league": active_league,
+            "query_name": query_name,
+            "engine": "price_check_item",
+            "trade_url": str(advisor_res.get("trade_url") or ""),
+            "sample_listings": [],
+            "valuation": None,
+            "currency_data": None,
+            "summary_zh": f"官方市集目前限流或需要安全驗證：{err_msg[:200]}",
+            "raw_error": err_msg,
+        }
+
+    # 2) Fallback: MCP currency/trade_link tools
     is_stackable = rarity_l in ("currency", "omen", "gem", "rune", "fragment") or any(
         k in item_class.lower() for k in ("currency", "omen", "rune", "soul core", "fragment", "gem")
     )
