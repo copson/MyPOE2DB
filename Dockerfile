@@ -20,11 +20,11 @@ RUN useradd -m -u 1000 user
 
 WORKDIR /app
 
-# Bump POE2BRAIN_SYNC_REV (or upstream pyproject.toml version) to force-pull latest poe2brain main
-ARG POE2BRAIN_SYNC_REV=4440777
-ADD https://raw.githubusercontent.com/lifan-builds/poe2brain/main/pyproject.toml /tmp/poe2brain-pyproject.toml
+# Pin POE2BRAIN_SYNC_REV to last all-in-one PoE2 1.0 commit (5495f82) before upstream split PoB2 out to pob4agents
+ARG POE2BRAIN_SYNC_REV=5495f82
 RUN echo "poe2brain_sync=${POE2BRAIN_SYNC_REV}" \
-    && git clone --depth 1 https://github.com/lifan-builds/poe2brain.git /app/poe2brain \
+    && git clone --filter=blob:none https://github.com/lifan-builds/poe2brain.git /app/poe2brain \
+    && git -C /app/poe2brain checkout "${POE2BRAIN_SYNC_REV}" \
     && git -C /app/poe2brain rev-parse --short HEAD
 
 COPY requirements.txt /app/requirements.txt

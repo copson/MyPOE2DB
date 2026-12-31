@@ -51,6 +51,12 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "current_rev=${CURRENT_REV}" >> "$GITHUB_OUTPUT"
 
+          if ! curl -fsI "https://raw.githubusercontent.com/lifan-builds/poe2brain/${FULL_SHA}/scripts/bootstrap_pob2.sh" >/dev/null; then
+            echo "::notice::Upstream ${SHORT_SHA} no longer includes scripts/bootstrap_pob2.sh (dual-stack split to pob4agents). Skipping auto-sync to avoid breaking Cloud Run."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           FORCE="${{ inputs.force || 'false' }}"
           if [[ "$CURRENT_REV" == "$SHORT_SHA" && "$FORCE" != "true" ]]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
