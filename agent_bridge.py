@@ -3130,6 +3130,7 @@ _ITEM_PARSE_SYSTEM_PROMPT = """你是《流放之路 2》（Path of Exile 2）�
 請仔細辨識使用者提供的裝備截圖或裝備文字，**只輸出合法的純 JSON 物件**（不要加任何前言、解釋或額外文字），欄位規格如下：
 {
   "name": "裝備名稱（藍裝或白裝可留空字串）",
+  "name_en": "傳奇或物品的官方英文名稱（傳奇務必填寫官方英文名，如 Astramentis / Ingenuity；藍裝白裝留空字串）",
   "base_type_zh": "繁體中文底材名稱",
   "base_type_en": "Official English Base Type",
   "item_class": "Boots / Wand / Bow / Crossbow / Ring / Amulet / Belt / Helmet / Body Armour / Gloves / Quiver / Shield / Focus / ...",
@@ -3207,6 +3208,7 @@ def _normalize_parsed_item(raw: dict[str, Any]) -> dict[str, Any]:
     sock_val = int(sock_raw) if isinstance(sock_raw, (int, float)) and not isinstance(sock_raw, bool) and sock_raw >= 0 else None
     return {
         "name": str(raw.get("name") or "").strip(),
+        "name_en": str(raw.get("name_en") or "").strip(),
         "base_type_zh": str(raw.get("base_type_zh") or "").strip(),
         "base_type_en": str(raw.get("base_type_en") or "").strip(),
         "item_class": str(raw.get("item_class") or "").strip(),
@@ -3647,36 +3649,67 @@ async def _run_advisor_price_check(
     }
 
 
-_AI_PRICE_ESTIMATE_SYSTEM_PROMPT = """你是《流放之路 2》（Path of Exile 2）1.0 資深估價師。
-由於官方交易站目前阻擋雲端機房或無符合掛單，請依據物品底材、物等、詞綴與當前賽季 Divine/Exalted 匯率，給出務實保守的台灣繁體中文參考估價，**只輸出合法的純 JSON 物件**：
+_AI_MOD_REVIEW_SYSTEM_PROMPT = """你是《流放之路 2》（Path of Exile 2）1.0 裝備詞綴分析師。
+由於官方交易站目前阻擋雲端機房抓取即時掛單，**嚴禁猜測或捏造任何通貨價格數字（回覆中不可出現幾 E、幾 D、幾 Chaos 等估價）**。
+請只就詞綴實用性與打造潛力簡短評估，**只輸出合法的純 JSON 物件**：
 {
-  "price_range_zh": "約 1～5 E",
-  "tier_verdict": "過渡裝 | 小有價值 | 中高價 | 頂級畢業",
-  "sell_or_craft": "建議賣出 | 建議自用或分解 | 建議先揭露／再加工",
-  "reason_zh": "1-2 句簡短重點點評：指出最值錢與偏弱的詞綴；若看到未揭露的褻瀆詞綴（desecrated），務必提醒先去靈魂之井揭露再決定價格。"
+  "tier_verdict": "過渡裝 | 堪用裝 | 潛力裝 | 高階好物",
+  "sell_or_craft": "建議開市集細查 | 建議自用或分解 | 建議先揭露／再加工",
+  "reason_zh": "1-2 句台灣繁體中文簡短點評：指出最有價值的詞綴與偏弱處；若看到未揭露的褻瀆詞綴（desecrated），務必提醒先去靈魂之井揭露再決定。不可寫任何價格數字。"
 }"""
 
 
-async def _fetch_divine_exalted_rate(league: str) -> float | None:
+async def _lookup_economy_quote(
+    candidates: list[str],
+    league: str,
+    *,
+    category: str | None = None,
+) -> dict[str, Any] | None:
+    """Query poe2brain EconomyService.get_price() (poe2scout + poe.ninja) for live market quotes."""
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for c in candidates:
+        s = str(c or "").strip()
+        if s and s.casefold() not in seen:
+            seen.add(s.casefold())
+            deduped.append(s)
+    if not deduped:
+        return None
     try:
-        raw_d, is_err_d, _ = await invoke_mcp_tool(
-            "full", "poe2_currency_price", {"item": "Divine Orb", "league": league}
-        )
-        if not is_err_d:
-            ex_val, _ = _extract_currency_rate_exalted(_safe_json_loads(raw_d))
-            if ex_val is not None and ex_val > 0:
-                return round(float(ex_val), 1)
+        from poe2brain.mcp import common
+
+        svc = common.get_economy_service()
     except Exception:
-        pass
+        return None
+
+    for cand in deduped:
+        for cat in ([category, None] if category else [None]):
+            try:
+                q = await asyncio.to_thread(svc.get_price, cand, league=league, category=cat)
+            except Exception:
+                continue
+            if q is None:
+                continue
+            ex_v = _to_float_safe(getattr(q, "exalted", None))
+            div_v = _to_float_safe(getattr(q, "divine", None))
+            chaos_v = _to_float_safe(getattr(q, "chaos", None))
+            if (ex_v is not None and ex_v > 0) or (div_v is not None and div_v > 0):
+                return {
+                    "name": str(getattr(q, "name", cand) or cand).strip(),
+                    "exalted": round(ex_v, 2) if ex_v and ex_v > 0 else None,
+                    "divine": round(div_v, 2) if div_v and div_v > 0 else None,
+                    "chaos": round(chaos_v, 2) if chaos_v and chaos_v > 0 else None,
+                    "source": str(getattr(q, "source", "economy") or "economy").strip(),
+                    "category": str(getattr(q, "category", "") or "").strip(),
+                }
     return None
 
 
-async def _estimate_item_price_ai(
+async def _review_item_mods_ai(
     *,
     item: dict[str, Any],
     selected_mods: list[dict[str, Any]] | None,
     league: str,
-    divine_exalted: float | None,
     provider: str | None = None,
     model: str | None = None,
     api_key: str | None = None,
@@ -3694,19 +3727,17 @@ async def _estimate_item_price_ai(
             for m in (selected_mods or [])
             if isinstance(m, dict)
         ]
-        rate_note = f"1 Divine Orb ≈ {divine_exalted:g} Exalted Orb" if divine_exalted else "未取得即時 D/E 匯率"
         user_prompt = (
             f"賽季：{league}\n"
-            f"匯率參考：{rate_note}\n"
-            f"裝備：{item.get('name') or ''} · {item.get('base_type_zh') or ''} ({item.get('base_type_en') or item.get('item_class') or ''})\n"
+            f"裝備：{item.get('name_en') or item.get('name') or ''} · {item.get('base_type_zh') or ''} ({item.get('base_type_en') or item.get('item_class') or ''})\n"
             f"稀有度：{item.get('rarity') or 'Rare'}｜ilvl：{item.get('ilvl')}｜插槽：{item.get('sockets')}｜已腐化：{bool(item.get('corrupted'))}\n"
             f"固定詞綴：{', '.join(str(x) for x in (item.get('implicits') or [])) or '無'}\n"
             f"顯性詞綴：\n" + ("\n".join(mods_lines) or "無") + "\n"
             + (f"使用者特別關注詞綴：\n" + "\n".join(sel_lines) + "\n" if sel_lines else "")
-            + "\n請回傳純 JSON 估價結果。"
+            + "\n請回傳純 JSON 詞綴評估（絕對不可猜測價格數字）。"
         )
         parsed, used_provider, used_model = await _call_vision_json(
-            system_prompt=_AI_PRICE_ESTIMATE_SYSTEM_PROMPT,
+            system_prompt=_AI_MOD_REVIEW_SYSTEM_PROMPT,
             user_prompt=user_prompt,
             image_pair=None,
             provider=provider,
@@ -3714,20 +3745,30 @@ async def _estimate_item_price_ai(
             api_key=api_key,
             base_url=base_url,
         )
-        price_range = str(parsed.get("price_range_zh") or "").strip()
-        if not price_range:
+        verdict = str(parsed.get("tier_verdict") or "").strip()
+        if not verdict:
             return None
         return {
-            "price_range_zh": price_range,
-            "tier_verdict": str(parsed.get("tier_verdict") or "過渡裝").strip(),
-            "sell_or_craft": str(parsed.get("sell_or_craft") or "建議自用或分解").strip(),
+            "tier_verdict": verdict,
+            "sell_or_craft": str(parsed.get("sell_or_craft") or "建議開市集細查").strip(),
             "reason_zh": str(parsed.get("reason_zh") or "").strip(),
-            "divine_exalted": divine_exalted,
             "provider": used_provider,
             "model": used_model,
         }
     except Exception:
         return None
+
+
+def _format_economy_quote_label(econ: dict[str, Any]) -> str:
+    div_v = econ.get("divine")
+    ex_v = econ.get("exalted")
+    if div_v is not None and div_v >= 0.5:
+        ex_part = f"（≈ {_fmt_price_num(ex_v)} E）" if ex_v else ""
+        return f"約 {_fmt_price_num(div_v)} D{ex_part}"
+    if ex_v is not None and ex_v > 0:
+        div_part = f"（≈ {_fmt_price_num(div_v)} D）" if div_v and div_v >= 0.1 else ""
+        return f"約 {_fmt_price_num(ex_v)} E{div_part}"
+    return ""
 
 
 async def direct_item_price_check(
@@ -3741,18 +3782,59 @@ async def direct_item_price_check(
     api_key: str | None = None,
     base_url: str | None = None,
 ) -> dict[str, Any]:
-    """Quick Mode-A price lookup using TradeAdvisor.price_check_item, with tool fallbacks."""
+    """Quick Mode-A price lookup: live EconomyService for Uniques/stackables, TradeAdvisor for Rares (no AI price guessing)."""
     active_league = await _resolve_active_league(league)
     name = str(item.get("name") or "").strip()
+    name_en = str(item.get("name_en") or "").strip()
     base_en = str(item.get("base_type_en") or "").strip()
     base_zh = str(item.get("base_type_zh") or "").strip()
     item_class = str(item.get("item_class") or "").strip()
     rarity = str(item.get("rarity") or "Rare").strip()
     rarity_l = rarity.lower()
     ilvl = item.get("ilvl")
-    query_name = name if rarity_l == "unique" and name else (base_en or base_zh or name)
 
-    # 1) Primary engine: poe2brain TradeAdvisor.price_check_item (stat filters + P25/median)
+    query_name = (name_en or name) if rarity_l == "unique" else (base_en or base_zh or name_en or name)
+    is_stackable = rarity_l in ("currency", "omen", "gem", "rune", "fragment") or any(
+        k in item_class.lower() for k in ("currency", "omen", "rune", "soul core", "fragment", "gem")
+    )
+
+    # 1) Step A: Live poe2scout / poe.ninja market data for Uniques & stackables (never let AI guess)
+    if rarity_l == "unique" or is_stackable:
+        candidates = [name_en, name, base_en, base_zh] if rarity_l == "unique" else [base_en, name_en, name, base_zh]
+        econ = await _lookup_economy_quote(
+            candidates,
+            active_league,
+            category="unique" if rarity_l == "unique" else None,
+        )
+        if econ is not None:
+            price_lbl = _format_economy_quote_label(econ)
+            src_lbl = econ.get("source") or "poe.ninja / poe2scout"
+            return {
+                "ok": True,
+                "league": active_league,
+                "query_name": econ.get("name") or query_name,
+                "engine": "economy_live",
+                "trade_url": "",
+                "sample_listings": [],
+                "valuation": {
+                    "recommended_exalted": econ.get("exalted"),
+                    "estimated_divine": econ.get("divine"),
+                    "p25_exalted": None,
+                    "median_exalted": None,
+                    "total_matches": 0,
+                    "matched_filters": [],
+                    "dropped_filters": [],
+                    "relaxation_steps": 0,
+                    "craft_verdict": "",
+                    "price_basis": f"economy:{src_lbl}",
+                },
+                "ai_review": None,
+                "currency_data": econ,
+                "summary_zh": f"{econ.get('name') or query_name} 即時市價：{price_lbl}（來源：{src_lbl}，賽季：{active_league}）。",
+                "raw_error": "",
+            }
+
+    # 2) Step B: Rares / Magic / Normal / unpriced Uniques -> TradeAdvisor.price_check_item
     clip_text = _build_poe2_clipboard_text(item, selected_mods)
     advisor_res = await _run_advisor_price_check(clip_text, active_league, tolerance)
     if isinstance(advisor_res, dict) and not advisor_res.get("error"):
@@ -3766,7 +3848,7 @@ async def direct_item_price_check(
         trade_url = str(advisor_res.get("trade_url") or "")
         listings = advisor_res.get("listings") or []
 
-        if rec_ex is not None or listings or trade_url:
+        if rec_ex is not None or listings:
             parts: list[str] = []
             if rec_ex is not None and rec_ex > 0:
                 est_txt = f"約 {_fmt_price_num(rec_ex)} E"
@@ -3780,8 +3862,6 @@ async def direct_item_price_check(
                 parts.append(f"命中 {len(matched)} 條詞綴篩選（{relax_note}，共 {total_matches} 筆直購）。")
             if advisor_res.get("craft_verdict"):
                 parts.append(f"判斷：{advisor_res['craft_verdict']}。")
-            if not parts:
-                parts.append("已完成詞綴篩選查價，請開啟市集連結檢視。")
 
             return {
                 "ok": True,
@@ -3802,49 +3882,40 @@ async def direct_item_price_check(
                     "craft_verdict": advisor_res.get("craft_verdict") or "",
                     "price_basis": advisor_res.get("price_basis") or "",
                 },
+                "ai_review": None,
                 "currency_data": None,
                 "summary_zh": " ".join(parts),
                 "raw_error": "",
             }
     elif isinstance(advisor_res, dict) and advisor_res.get("error"):
         err_msg = str(advisor_res["error"])
-        div_rate = await _fetch_divine_exalted_rate(active_league)
-        ai_est = await _estimate_item_price_ai(
+        ai_rev = await _review_item_mods_ai(
             item=item,
             selected_mods=selected_mods,
             league=active_league,
-            divine_exalted=div_rate,
             provider=provider,
             model=model,
             api_key=api_key,
             base_url=base_url,
         )
-        summary = f"官方市集目前擋下雲端查詢（{err_msg[:120]}），"
-        if ai_est:
-            summary += f"已改用 AI＋poe.ninja 匯率提供參考估價：{ai_est['price_range_zh']}。"
-            if ai_est.get("reason_zh"):
-                summary += f" {ai_est['reason_zh']}"
-        else:
-            summary += "請點擊下方連結用手機直接開啟官方市集核對。"
+        summary = "⚠️ 官方交易站目前阻擋雲端機房抓取即時掛單，不提供猜測價格；請看下方詞綴評估並點擊市集連結確認實際行情。"
+        if ai_rev and ai_rev.get("reason_zh"):
+            summary += f" {ai_rev['reason_zh']}"
         return {
             "ok": True,
             "league": active_league,
             "query_name": query_name,
-            "engine": "ai_fallback" if ai_est else "price_check_item",
+            "engine": "mod_review_only",
             "trade_url": str(advisor_res.get("trade_url") or ""),
             "sample_listings": [],
             "valuation": None,
-            "ai_estimate": ai_est,
+            "ai_review": ai_rev,
             "currency_data": None,
             "summary_zh": summary,
             "raw_error": err_msg,
         }
 
-    # 2) Fallback: MCP currency/trade_link tools
-    is_stackable = rarity_l in ("currency", "omen", "gem", "rune", "fragment") or any(
-        k in item_class.lower() for k in ("currency", "omen", "rune", "soul core", "fragment", "gem")
-    )
-
+    # 3) Fallback: MCP currency/trade_link tools
     currency_data: Any = None
     trade_data: dict[str, Any] | None = None
     raw_error = ""
@@ -3870,13 +3941,14 @@ async def direct_item_price_check(
             )
             if t_err and not raw_error:
                 raw_error = t_err
-    elif rarity_l == "unique" and name:
+    elif rarity_l == "unique" and (name_en or name):
+        u_lookup = name_en or name
         trade_data, t_err = await _fetch_trade_sample(
-            {"unique_name": name, "league": active_league, "fetch_sample": 5, "sort": "price_asc"}
+            {"unique_name": u_lookup, "league": active_league, "fetch_sample": 5, "sort": "price_asc"}
         )
-        if trade_data is None and (base_en or name):
+        if trade_data is None and (base_en or u_lookup):
             trade_data, t_err2 = await _fetch_trade_sample(
-                {"base_type": base_en or name, "league": active_league, "fetch_sample": 5, "sort": "price_asc"}
+                {"base_type": base_en or u_lookup, "league": active_league, "fetch_sample": 5, "sort": "price_asc"}
             )
             raw_error = t_err2 or t_err
         elif t_err:
@@ -3912,31 +3984,24 @@ async def direct_item_price_check(
                 summary_parts.append(
                     f"找到 {len(sample_listings)} 筆架上樣本（最低約 {prices[0]}，前段：{', '.join(prices[:3])}）。"
                 )
-        elif trade_url:
-            summary_parts.append("已產生官方市集連結，目前未抓到架上樣本（可能被官網限流或條件過嚴）。")
 
-    ai_est: dict[str, Any] | None = None
+    ai_rev: dict[str, Any] | None = None
     if not sample_listings and not currency_data:
-        div_rate = await _fetch_divine_exalted_rate(active_league)
-        ai_est = await _estimate_item_price_ai(
+        ai_rev = await _review_item_mods_ai(
             item=item,
             selected_mods=selected_mods,
             league=active_league,
-            divine_exalted=div_rate,
             provider=provider,
             model=model,
             api_key=api_key,
             base_url=base_url,
         )
-        if ai_est:
-            summary_parts.append(
-                f"（因雲端未取得即時掛單，已改附 AI＋poe.ninja 參考估價：{ai_est['price_range_zh']}。{ai_est.get('reason_zh') or ''}）"
-            )
-
-    if selected_mods and not ai_est:
-        summary_parts.append(
-            f"已勾選 {len(selected_mods)} 條詞綴（容差 {int(round(tolerance * 100))}%）；若需依詞綴數值精準篩價，可點「🤖 AI 深度估價」。"
+        summary_parts.insert(
+            0,
+            "⚠️ 官方交易站目前阻擋雲端機房抓取即時掛單，不提供猜測價格；請看下方詞綴評估並點擊市集連結確認實際行情。",
         )
+        if ai_rev and ai_rev.get("reason_zh"):
+            summary_parts.append(ai_rev["reason_zh"])
 
     if not summary_parts:
         summary_parts.append(
@@ -3948,11 +4013,11 @@ async def direct_item_price_check(
         "ok": True,
         "league": active_league,
         "query_name": query_name,
-        "engine": "ai_fallback" if ai_est else "mcp_fallback",
+        "engine": "mod_review_only" if ai_rev else "mcp_fallback",
         "trade_url": trade_url,
         "sample_listings": sample_listings,
         "valuation": None,
-        "ai_estimate": ai_est,
+        "ai_review": ai_rev,
         "currency_data": currency_data,
         "summary_zh": " ".join(summary_parts),
         "raw_error": raw_error,
@@ -4120,6 +4185,18 @@ async def analyze_panel_vision(
             async with sem:
                 try:
                     if entry["kind"] == "unique":
+                        econ = await _lookup_economy_quote(
+                            [entry["name_en"], entry["name_zh"]],
+                            active_league,
+                            category="unique",
+                        )
+                        if econ is not None:
+                            unit_ex = econ.get("exalted") or ((econ.get("divine") or 0) * 100.0)
+                            if unit_ex and unit_ex > 0:
+                                entry["unit_exalted"] = round(float(unit_ex), 2)
+                                entry["total_exalted"] = round(float(unit_ex) * entry["stack"], 2)
+                                entry["price_label"] = _format_economy_quote_label(econ) or f"約 {unit_ex:g} E"
+                                return
                         t_data, _ = await _fetch_trade_sample(
                             {"unique_name": q_name, "league": active_league, "fetch_sample": 3, "sort": "price_asc"}
                         )

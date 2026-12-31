@@ -2827,26 +2827,32 @@
               return v >= 100 ? Math.round(v).toLocaleString("en-US") : String(Number(v.toFixed(v >= 20 ? 1 : 2)));
             };
             const recEx = fmtN(val.recommended_exalted);
-            const recDiv = val.estimated_divine >= 0.1 ? ` ≈ ${fmtN(val.estimated_divine)} D` : "";
-            const p25 = fmtN(val.p25_exalted);
-            const med = fmtN(val.median_exalted);
-            const matchCnt = Array.isArray(val.matched_filters) ? val.matched_filters.length : 0;
-            const relaxTxt = val.relaxation_steps > 0 ? `放寬 ${val.relaxation_steps} 次` : "精準命中";
-            valHtml = `<div class="craft-kpis">` +
-              (recEx ? `<div class="craft-kpi"><div class="craft-kpi-lbl">建議估價</div><div class="craft-kpi-val" style="color:var(--gold)">${esc(recEx)} E</div>${recDiv ? `<div class="craft-kpi-sub">${esc(recDiv)}</div>` : ""}</div>` : "") +
-              (p25 && med ? `<div class="craft-kpi"><div class="craft-kpi-lbl">P25～中位數</div><div class="craft-kpi-val">${esc(p25)}～${esc(med)} E</div></div>` : "") +
-              `<div class="craft-kpi"><div class="craft-kpi-lbl">篩選命中（${esc(relaxTxt)}）</div><div class="craft-kpi-val">${matchCnt} 條</div><div class="craft-kpi-sub">共 ${esc(val.total_matches || 0)} 筆直購</div></div>` +
-              (val.craft_verdict ? `<div class="craft-kpi"><div class="craft-kpi-lbl">做裝建議</div><div class="craft-kpi-val" style="font-size:13px">${esc(val.craft_verdict)}</div></div>` : "") +
-              `</div>`;
+            const recDiv = val.estimated_divine >= 0.1 ? fmtN(val.estimated_divine) : "";
+            if (data.engine === "economy_live") {
+              valHtml = `<div class="craft-kpis">` +
+                (recDiv && Number(val.estimated_divine) >= 0.5
+                  ? `<div class="craft-kpi"><div class="craft-kpi-lbl">即時市價（poe.ninja / poe2scout）</div><div class="craft-kpi-val" style="color:var(--gold)">約 ${esc(recDiv)} D</div>${recEx ? `<div class="craft-kpi-sub">≈ ${esc(recEx)} E</div>` : ""}</div>`
+                  : `<div class="craft-kpi"><div class="craft-kpi-lbl">即時市價（poe.ninja / poe2scout）</div><div class="craft-kpi-val" style="color:var(--gold)">約 ${esc(recEx)} E</div>${recDiv ? `<div class="craft-kpi-sub">≈ ${esc(recDiv)} D</div>` : ""}</div>`) +
+                `</div>`;
+            } else {
+              const p25 = fmtN(val.p25_exalted);
+              const med = fmtN(val.median_exalted);
+              const matchCnt = Array.isArray(val.matched_filters) ? val.matched_filters.length : 0;
+              const relaxTxt = val.relaxation_steps > 0 ? `放寬 ${val.relaxation_steps} 次` : "精準命中";
+              valHtml = `<div class="craft-kpis">` +
+                (recEx ? `<div class="craft-kpi"><div class="craft-kpi-lbl">建議估價</div><div class="craft-kpi-val" style="color:var(--gold)">${esc(recEx)} E</div>${recDiv ? `<div class="craft-kpi-sub"> ≈ ${esc(recDiv)} D</div>` : ""}</div>` : "") +
+                (p25 && med ? `<div class="craft-kpi"><div class="craft-kpi-lbl">P25～中位數</div><div class="craft-kpi-val">${esc(p25)}～${esc(med)} E</div></div>` : "") +
+                `<div class="craft-kpi"><div class="craft-kpi-lbl">篩選命中（${esc(relaxTxt)}）</div><div class="craft-kpi-val">${matchCnt} 條</div><div class="craft-kpi-sub">共 ${esc(val.total_matches || 0)} 筆直購</div></div>` +
+                (val.craft_verdict ? `<div class="craft-kpi"><div class="craft-kpi-lbl">做裝建議</div><div class="craft-kpi-val" style="font-size:13px">${esc(val.craft_verdict)}</div></div>` : "") +
+                `</div>`;
+            }
           }
-          const aiEst = data.ai_estimate;
+          const aiRev = data.ai_review;
           let aiHtml = "";
-          if (aiEst && typeof aiEst === "object") {
-            const divSub = aiEst.divine_exalted ? `1D ≈ ${esc(aiEst.divine_exalted)} E` : "";
+          if (aiRev && typeof aiRev === "object") {
             aiHtml = `<div class="craft-kpis">` +
-              `<div class="craft-kpi"><div class="craft-kpi-lbl">AI 參考估價</div><div class="craft-kpi-val" style="color:var(--gold)">${esc(aiEst.price_range_zh || "待估")}</div>${divSub ? `<div class="craft-kpi-sub">${divSub}</div>` : ""}</div>` +
-              `<div class="craft-kpi"><div class="craft-kpi-lbl">裝備分級</div><div class="craft-kpi-val" style="font-size:14px">${esc(aiEst.tier_verdict || "—")}</div></div>` +
-              `<div class="craft-kpi"><div class="craft-kpi-lbl">處理建議</div><div class="craft-kpi-val" style="font-size:13px">${esc(aiEst.sell_or_craft || "—")}</div></div>` +
+              `<div class="craft-kpi"><div class="craft-kpi-lbl">詞綴分級（非價格）</div><div class="craft-kpi-val" style="font-size:14px">${esc(aiRev.tier_verdict || "—")}</div></div>` +
+              `<div class="craft-kpi"><div class="craft-kpi-lbl">處理建議</div><div class="craft-kpi-val" style="font-size:13px">${esc(aiRev.sell_or_craft || "—")}</div></div>` +
               `</div>`;
           }
           const samples = Array.isArray(data.sample_listings) ? data.sample_listings : [];
